@@ -1,8 +1,8 @@
-# FogLink
+# VPSAggregation
 
 [中文](./README.zh-CN.md) | [English](./README.en.md)
 
-FogLink is a bidirectional link discovery, path scheduling, ingress publishing, and transport execution system for NAS + OpenWrt/OMR + multi-VPS deployments.
+VPSAggregation is a bidirectional link discovery, path scheduling, ingress publishing, and transport execution system for NAS + OpenWrt/OMR + multi-VPS deployments.
 
 More precisely, it is neither a generic proxy nor a simple relay. It is a three-plane system composed of a control plane, a data plane, and a management plane:
 
@@ -10,14 +10,14 @@ More precisely, it is neither a generic proxy nor a simple relay. It is a three-
 - The data plane carries the actual upload and download traffic
 - The management plane provides fallback access, configuration delivery, operations, and alerting
 
-This repository currently contains an early FogLink prototype:
+This repository currently contains an early VPSAggregation prototype:
 
-- `control-plane/` maps to the control-plane core service, currently described as `FogBroker`
+- `control-plane/` maps to the control-plane core service
 - `frontend/` maps to the management console prototype
 
 ## One-line Definition
 
-FogLink is a dual-direction multi-VPS transport system where the control plane orchestrates, the data plane carries traffic directly, and the management plane remains available as fallback.
+VPSAggregation is a dual-direction multi-VPS transport system where the control plane orchestrates, the data plane carries traffic directly, and the management plane remains available as fallback.
 
 ## What This Project Is
 
@@ -93,16 +93,6 @@ At the current stage, the project does not aim to:
 
 The current priority is simpler: observable, selectable, switchable, explainable, and operable.
 
-## Naming
-
-- Project: `FogLink`
-- Control plane: `FogBroker`
-- Edge execution endpoint: `FogEdge`
-- VPS node endpoint: `FogNode`
-- Generic status / control agent: `FogAgent`
-
-These names are currently documentation-level terminology. The codebase has not yet been fully renamed to match them.
-
 ## High-level Architecture
 
 ### Control Plane
@@ -173,9 +163,9 @@ Base path:
 
 The key point is that the control plane only tells clients where to connect now. It does not stay in the traffic path.
 
-## FogBroker Design
+## Control-plane Design
 
-FogBroker is the brain of the system. Its six core duties are:
+The control plane is the brain of the system. Its six core duties are:
 
 1. Manage nodes
 2. Receive heartbeats
@@ -279,7 +269,7 @@ The most important objects in the system are:
 Suggested target structure:
 
 ```text
-foglink/
+vpsaggregation/
   control-plane/
   data-plane/
   management-plane/
@@ -335,7 +325,7 @@ shared/
 
 This repository is still in prototype form. The current directories roughly map to the target structure like this:
 
-- `control-plane/`: FogBroker prototype
+- `control-plane/`: control-plane prototype
 - `frontend/`: management console prototype
 - `docs/`: not populated yet, good place for PRDs, architecture docs, and ops docs
 

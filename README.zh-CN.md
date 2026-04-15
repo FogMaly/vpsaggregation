@@ -1,8 +1,8 @@
-# FogLink
+# VPSAggregation
 
 [中文](./README.zh-CN.md) | [English](./README.en.md)
 
-FogLink 是一个面向 NAS + OpenWrt/OMR + 多 VPS 的双向链路发现、路径调度、入口发布与传输执行系统。
+VPSAggregation 是一个面向 NAS + OpenWrt/OMR + 多 VPS 的双向链路发现、路径调度、入口发布与传输执行系统。
 
 更准确地说，它不是普通代理，也不是单纯中转，而是一个由控制面、数据面、管理面组成的三层系统：
 
@@ -10,14 +10,14 @@ FogLink 是一个面向 NAS + OpenWrt/OMR + 多 VPS 的双向链路发现、路�
 - 数据面负责真正承载上传和下载流量
 - 管理面负责保底控制、配置分发、运维接入和告警
 
-这个仓库当前承载的是 FogLink 的早期原型，其中：
+这个仓库当前承载的是 VPSAggregation 的早期原型，其中：
 
-- `control-plane/` 对应控制面核心服务，工作命名可视为 `FogBroker`
+- `control-plane/` 对应控制面核心服务
 - `frontend/` 对应前端中控台
 
 ## 一句话定义
 
-FogLink 是一个“控制面指挥、数据面直连、管理面保底”的双向多 VPS 传输系统。
+VPSAggregation 是一个“控制面指挥、数据面直连、管理面保底”的双向多 VPS 传输系统。
 
 ## 项目本质
 
@@ -93,16 +93,6 @@ FogLink 是一个“控制面指挥、数据面直连、管理面保底”的双
 
 当前优先级是：能看、能选、能切、能解释、能维护。
 
-## 命名建议
-
-- 总项目名：`FogLink`
-- 控制面：`FogBroker`
-- 边缘执行端：`FogEdge`
-- VPS 节点端：`FogNode`
-- 通用状态 / 控制代理：`FogAgent`
-
-这些名称目前主要用于统一文档和架构语义，代码目录暂未整体重命名。
-
 ## 总体架构
 
 ### 控制面
@@ -173,9 +163,9 @@ FogLink 是一个“控制面指挥、数据面直连、管理面保底”的双
 
 回程的重点不是再经过控制面，而是由控制面只发布“当前该打哪个入口”。
 
-## FogBroker 设计
+## 控制面设计
 
-FogBroker 是整个系统的大脑，负责 6 件事：
+控制面是整个系统的大脑，负责 6 件事：
 
 1. 管理节点
 2. 接收心跳
@@ -279,7 +269,7 @@ FogBroker 是整个系统的大脑，负责 6 件事：
 目标结构建议如下：
 
 ```text
-foglink/
+vpsaggregation/
   control-plane/
   data-plane/
   management-plane/
@@ -335,7 +325,7 @@ shared/
 
 目前这个仓库还是原型阶段，实际目录与目标结构的对应关系大致如下：
 
-- `control-plane/`：FogBroker 原型
+- `control-plane/`：控制面原型
 - `frontend/`：中控台原型
 - `docs/`：尚未补齐，适合后续放 PRD、技术方案和运维文档
 
