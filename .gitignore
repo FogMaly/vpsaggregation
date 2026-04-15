@@ -1,0 +1,34 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Local AI/tooling state
+.claude/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node / frontend build output
+frontend/node_modules/
+frontend/dist/
+
+# Logs and runtime artifacts
+*.log
+*.pid
+*.out
+
+# Archives and exports
+*.zip
+
+# Local design/reference exports
+stitch_dashboard_mission_control/

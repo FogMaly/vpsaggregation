@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VPS 聚合控制平面</title>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+    <style>
+      .material-symbols-outlined {
+        font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        vertical-align: middle;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 背景容器 -->
+    <div id="background-container" class="fixed top-0 left-0 w-full h-full z-[-1]">
+      <!-- 静态图片背景 -->
+      <div id="image-background" class="absolute top-0 left-0 w-full h-full bg-cover bg-center bg-no-repeat z-10"></div>
+      <!-- 视频背景 -->
+      <video
+        id="video-background"
+        class="absolute top-0 left-0 w-full h-full object-cover object-center z-20"
+        autoplay
+        loop
+        muted
+        playsinline
+      ></video>
+    </div>
+    <div id="app" class="relative z-30"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
