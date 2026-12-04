@@ -109,7 +109,7 @@ def is_nas_node(node: NodeORM) -> bool:
 
 
 def is_client_node(node: NodeORM) -> bool:
-    """Return True for registered platform clients (NAS, consumer, client role/tag)."""
+    """Return True for registered platform clients (NAS, explicit client/consumer role)."""
     role = str(node.role or "").strip().lower()
     roles = _csv_tokens(node.roles)
     tags = _csv_tokens(node.tags)
@@ -119,10 +119,11 @@ def is_client_node(node: NodeORM) -> bool:
         return True
     if "client" in roles or role == "client" or "client" in tags:
         return True
-    if "desktop" in tags or "consumer" in roles or role == "consumer" or role == "storage" or "storage" in roles:
+    if "consumer" in roles or role == "consumer":
         return True
-    if "http_range_consumer" in caps and "provider" not in roles and role != "provider":
-        return True
+    if "provider" not in roles and role != "provider":
+        if "desktop" in tags or role == "storage" or "storage" in roles or "http_range_consumer" in caps:
+            return True
     return False
 
 

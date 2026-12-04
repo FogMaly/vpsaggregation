@@ -83,8 +83,8 @@ async def mutual_env(monkeypatch: pytest.MonkeyPatch):
         specs = [
             (NAS_A, "storage", "storage,consumer,client", "nas,storage", "CN", "100.120.115.91"),
             (CLIENT_B, "client", "client,consumer", "client", "CN", "100.120.115.92"),
-            ("fs-jp-1", "provider", "provider", "upload_provider", "JP", "45.33.32.10"),
-            ("fs-sg-2", "provider", "provider", "upload_provider", "SG", "45.33.32.11"),
+            ("fs-jp-1", "provider", "provider,relay,storage", "upload_provider", "JP", "45.33.32.10"),
+            ("fs-sg-2", "provider", "provider,relay,storage", "upload_provider", "SG", "45.33.32.11"),
         ]
         for idx, (nid, role, roles, tags, region, ip) in enumerate(specs):
             node = NodeORM(
@@ -397,8 +397,9 @@ async def test_paused_client_refuses_new_sessions_until_resumed(mutual_env) -> N
     )
     assert p_resp.status_code == 200 and p_resp.json() == []
 
-    # Clients list reflects receive_paused=True
+    # Clients list reflects receive_paused=True and excludes relay providers with storage role
     clients_list = (await client.get("/api/clients", headers=admin_h)).json()["clients"]
+    assert {c["node_id"] for c in clients_list} == {NAS_A, CLIENT_B}
     b_entry = next(c for c in clients_list if c["node_id"] == CLIENT_B)
     assert b_entry["consumer_online"] is True
     assert b_entry["receive_paused"] is True

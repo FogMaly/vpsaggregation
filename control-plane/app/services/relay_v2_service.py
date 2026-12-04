@@ -330,6 +330,8 @@ class RelayV2Fetch:
     transfer_id: Optional[str] = None
     error: Optional[str] = None
     finished_at: Optional[datetime] = None
+    attempts: int = 0
+    max_attempts: int = 2
 
     def source_payload(self) -> dict[str, Any]:
         return {
@@ -739,6 +741,26 @@ class RelayV2SessionStore:
             sess.duration_ms = int(duration_ms or 0)
             sess.avg_mbps = float(avg_mbps or 0.0)
             sess.error = error
+            if not success and sess.fetch_id:
+                f = self._fetches.get(sess.fetch_id)
+                err_low = str(error or "").lower()
+                transient_relay_loss = any(
+                    tok in err_low
+                    for tok in ("incomplete after uploader finished", "stalled", "not_found")
+                )
+                if (
+                    f is not None
+                    and f.status == "sending"
+                    and f.transfer_id == transfer_id
+                    and transient_relay_loss
+                    and f.attempts < f.max_attempts
+                ):
+                    f.attempts += 1
+                    f.status = "queued"
+                    f.transfer_id = None
+                    f.claimed_at = None
+                    f.created_at = datetime.utcnow()
+                    f.error = None
             return sess
 
     # -- fetch: a storage device pushes a landed file to the requesting device -------------

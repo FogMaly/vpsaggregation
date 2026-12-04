@@ -353,6 +353,10 @@ struct DynamicPushState {
     total_primary_in_flight: usize,
     fatal_error: Option<String>,
     providers: HashMap<String, ProviderPushPerf>,
+    /// Primary chunks pushed to each provider; if that provider is retired mid-transfer
+    /// (e.g. crash/reboot wiping its in-RAM relay cache), those chunks are re-queued onto
+    /// surviving healthy relays so the receiver never hits permanent 404s.
+    pushed_by_provider: HashMap<String, Vec<RelayV2ChunkRoute>>,
 }
 
 enum PopDecision {
@@ -383,6 +387,14 @@ impl DynamicPushState {
         }
         if let Some(p) = self.providers.get_mut(pid) {
             p.retired = true;
+        }
+        if let Some(lost_routes) = self.pushed_by_provider.remove(pid) {
+            for route in lost_routes {
+                if self.completed_primary.remove(&route.chunk_index) {
+                    self.chunk_ready_at.remove(&route.chunk_index);
+                    self.main_queue.push_front(route);
+                }
+            }
         }
         true
     }
@@ -572,6 +584,7 @@ async fn push_relay_v2_dynamic(
         total_primary_in_flight: 0,
         fatal_error: None,
         providers: perf_map,
+        pushed_by_provider: HashMap::new(),
     }));
 
     // Micro-batch ready-chunk announcer so the receiver starts pulling each chunk within ~80ms
@@ -774,6 +787,10 @@ async fn push_relay_v2_dynamic(
                                 if is_primary {
                                     if st.completed_primary.insert(chunk_idx) {
                                         should_progress = true;
+                                        st.pushed_by_provider
+                                            .entry(pid.clone())
+                                            .or_default()
+                                            .push(route.clone());
                                         if route.tail_mirrored && provider_count >= 2 {
                                             st.mirror_queue.push_back((route, pid.clone()));
                                         }
@@ -1255,6 +1272,7 @@ mod tests {
             total_primary_in_flight: 0,
             fatal_error: None,
             providers: providers.iter().map(|p| (p.to_string(), ProviderPushPerf::default())).collect(),
+            pushed_by_provider: HashMap::new(),
         }
     }
 
@@ -1268,7 +1286,17 @@ mod tests {
         // Nobody has delivered yet: keep it, it may be the uplink, not the VPS.
         assert!(!st.maybe_retire("dead"));
         st.providers.get_mut("good").unwrap().record_ok(4, 10);
+        // Simulate a chunk already pushed to `dead` before it crashed/rebooted
+        let lost_chunk = st.main_queue.pop_front().unwrap();
+        st.completed_primary.insert(lost_chunk.chunk_index);
+        st.pushed_by_provider
+            .entry("dead".into())
+            .or_default()
+            .push(lost_chunk.clone());
         assert!(st.maybe_retire("dead"));
+        // Retiring `dead` must re-queue its previously pushed chunk onto surviving relays
+        assert!(!st.completed_primary.contains(&lost_chunk.chunk_index));
+        assert!(st.main_queue.iter().any(|r| r.chunk_index == lost_chunk.chunk_index));
         assert!(matches!(st.decide_work("dead", now + Duration::from_secs(60)), PopDecision::Done));
         assert!(matches!(st.decide_work("good", now), PopDecision::Primary(_)));
 
