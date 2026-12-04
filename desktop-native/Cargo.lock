@@ -1319,6 +1319,7 @@ dependencies = [
  "anyhow",
  "image",
  "libloading 0.9.1",
+ "raw-window-handle",
  "rfd",
  "slint",
  "slint-build",

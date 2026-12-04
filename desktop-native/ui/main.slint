@@ -82,7 +82,7 @@ export component AppWindow inherits Window {
     callback filter-list(string);
     callback select-list-row(int);
 
-    // Gate 5: HEIC native decode
+    // Gate 5: HEIC native decode (LGPL libheif + libde265, zero Windows HEVC extension)
     in property <image> heic-image;
     in property <bool> heic-has-image: false;
     in property <string> heic-status: "等待加载图片...";
@@ -90,9 +90,10 @@ export component AppWindow inherits Window {
     in property <string> heic-error: "";
     in-out property <bool> heic-contain: true;
     callback load-sample-heic();
+    callback load-portrait-heic();
     callback pick-heic-image();
 
-    // Gate 6: Embedded libmpv video + audio
+    // Gate 6: Embedded LGPL libmpv video + audio (dynamic resolution up to 1080p)
     in property <image> video-frame;
     in property <bool> video-has-frame: false;
     in property <bool> video-playing: false;
@@ -101,7 +102,7 @@ export component AppWindow inherits Window {
     in property <float> video-duration: 0.0;
     in-out property <float> video-volume: 70.0;
     in property <string> video-time-text: "00:00 / 00:00";
-    in property <string> video-status: "libmpv 初始化中...";
+    in property <string> video-status: "libmpv 按需加载中...";
     in property <string> video-telemetry: "FPS: -- | 帧渲染: -- ms";
     in property <string> video-file-name: "未加载媒体";
     in-out property <bool> video-overlay-modal-open: false;
@@ -109,9 +110,11 @@ export component AppWindow inherits Window {
     callback pick-video-file();
     callback video-toggle-play();
     callback video-stop();
+    callback video-release();
     callback video-seek(float);
     callback video-set-volume(float);
     callback video-toggle-mute();
+    callback video-viewport-resized(int, int);
 
     // Main outer frame
     Rectangle {
@@ -782,7 +785,7 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 spacing: 3px;
                                 Text {
-                                    text: "Gate 5 · iPhone HEIC 原生解码预览 (Windows WIC + EXIF 旋转)";
+                                    text: "Gate 5 · iPhone HEIC 独立解码预览 (LGPL libheif + libde265，零系统扩展)";
                                     font-size: 17px;
                                     font-weight: 700;
                                     color: FogTheme.text;
@@ -796,16 +799,20 @@ export component AppWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 8px;
                                 FogButton {
-                                    label: "加载内置 sample.heic";
-                                    accent-style: true;
+                                    label: "横拍 sample.heic";
                                     clicked => { root.load-sample-heic(); }
                                 }
                                 FogButton {
-                                    label: "打开任意 HEIC/照片";
+                                    label: "竖拍 iPhone HEIC (旋转验证)";
+                                    accent-style: true;
+                                    clicked => { root.load-portrait-heic(); }
+                                }
+                                FogButton {
+                                    label: "打开任意图片";
                                     clicked => { root.pick-heic-image(); }
                                 }
                                 FogButton {
-                                    label: root.heic-contain ? "适配模式：完整显示" : "适配模式：铺满裁剪";
+                                    label: root.heic-contain ? "完整显示" : "铺满裁剪";
                                     clicked => { root.heic-contain = !root.heic-contain; }
                                 }
                             }
@@ -881,14 +888,21 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Video surface inside Slint scene graph
-                        Rectangle {
+                        // Video surface inside Slint scene graph (tracks live viewport dimensions for dynamic up-to-1080p rendering)
+                        video-surface := Rectangle {
                             vertical-stretch: 1;
                             border-radius: 10px;
                             background: #060606;
                             border-width: 1px;
                             border-color: FogTheme.border;
                             clip: true;
+
+                            changed width => {
+                                root.video-viewport-resized(round(self.width / 1px), round(self.height / 1px));
+                            }
+                            changed height => {
+                                root.video-viewport-resized(round(self.width / 1px), round(self.height / 1px));
+                            }
 
                             if root.video-has-frame : Image {
                                 width: 100%;
@@ -1001,6 +1015,12 @@ export component AppWindow inherits Window {
                                         y: (parent.height - self.height) / 2;
                                         label: "■ 停止";
                                         clicked => { root.video-stop(); }
+                                    }
+                                    FogButton {
+                                        y: (parent.height - self.height) / 2;
+                                        label: "释放引擎";
+                                        danger: true;
+                                        clicked => { root.video-release(); }
                                     }
                                 }
 
@@ -1117,7 +1137,7 @@ export component AppWindow inherits Window {
                             color: FogTheme.text-sec;
                         }
                         Text {
-                            text: "Made with Slint (https://slint.dev)\nEmbedded media playback powered by libmpv (LGPL/GPL dynamic link)";
+                            text: "Made with Slint (https://slint.dev)\nMedia playback: custom LGPL-2.1+ libmpv-2.dll (zero GPL)\nHEIC/AVIF decode: custom LGPL-3.0 libheif.dll + libde265 (zero OS extension)";
                             font-size: 12px;
                             color: FogTheme.accent;
                             wrap: word-wrap;

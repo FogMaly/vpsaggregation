@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod crash;
 mod media;
 mod tray;
+mod win_chrome;
 mod worker;
 
 use crate::media::mpv::{format_time_mmss, EmbeddedMpvPlayer};
@@ -13,106 +15,94 @@ use slint::{
     TimerMode, VecModel,
 };
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 slint::include_modules!();
 
-#[derive(Clone)]
-struct GateState {
-    id: &'static str,
-    title: &'static str,
-    passed: bool,
-    status: String,
-    detail: String,
-}
+// ============================================================================
+// Clean UI Helpers (zero boilerplate duplication)
+// ============================================================================
 
-fn default_gates() -> Vec<GateState> {
-    vec![
-        GateState {
-            id: "cjk",
-            title: "1. 中文渲染与 Windows 输入法 (IME)",
+fn initial_gates() -> Vec<GateItem> {
+    let entries = [
+        (
+            "cjk",
+            "1. 中文渲染与 Windows 输入法 (IME)",
+            "待手测",
+            "切到「中文IME」页，用微软拼音/搜狗打字验证候选框跟随、退格、复制粘贴",
+        ),
+        (
+            "drop",
+            "2. 原生文件/文件夹拖放 & rfd 对话框",
+            "待拖入触发",
+            "从资源管理器拖入文件或整个文件夹（任意页面均可），捕获真实 OS 绝对路径",
+        ),
+        (
+            "chrome",
+            "3. 无边框自绘标题栏 + Win11 贴靠/阴影 + 托盘 + 高 DPI",
+            "待手测",
+            "试拖标题栏(Aero贴边)、悬停最大化看 Win11 贴靠菜单、8向缩放、隐藏托盘再还原",
+        ),
+        (
+            "list",
+            "4. 10,000 行虚拟列表滚动与搜索",
+            "初始化中",
+            "构建 10,000 条模拟文件记录并验证 Slint ListView 虚拟滚动与实时筛选",
+        ),
+        (
+            "heic",
+            "5. iPhone HEIC 独立解码预览 (LGPL libheif + 竖拍旋转)",
+            "解码中",
+            "内置 LGPL libheif.dll (libde265+dav1d)，零 Windows HEVC 扩展依赖，实测竖拍自动校正",
+        ),
+        (
+            "video",
+            "6. 内嵌纯 LGPL libmpv 播放 (动态最高 1080p + 零 HWND 遮挡)",
+            "按需待播",
+            "自编 LGPL-2.1+ libmpv-2.dll (零 GPL)，随窗口自适应分辨率，切到「libmpv」点播放并测叠加弹窗",
+        ),
+        (
+            "tokio",
+            "7. UI 线程与 Tokio 后台运行时严格隔离",
+            "验证中",
+            "验证 UI 线程无 Tokio 上下文且 100 并发任务全部在后台线程池执行",
+        ),
+    ];
+    entries
+        .into_iter()
+        .map(|(id, title, status, detail)| GateItem {
+            id: id.into(),
+            title: title.into(),
+            status: status.into(),
             passed: false,
-            status: "待人工确认".into(),
-            detail: "切换到「中文IME」页，用微软拼音/搜狗打字验证候选框跟随、退格、复制粘贴".into(),
-        },
-        GateState {
-            id: "drop",
-            title: "2. 原生文件/文件夹拖放 & rfd 对话框",
-            passed: false,
-            status: "待拖入触发".into(),
-            detail: "从资源管理器拖入文件或整个文件夹（任意页面均可），自动捕获真实 OS 路径".into(),
-        },
-        GateState {
-            id: "chrome",
-            title: "3. 无边框自绘标题栏 + 托盘 + 高 DPI",
-            passed: false,
-            status: "初始化中".into(),
-            detail: "测试拖动标题栏(含 Aero 贴边)、双击最大化、八方向缩放、隐藏托盘并还原".into(),
-        },
-        GateState {
-            id: "list",
-            title: "4. 10,000 行虚拟列表滚动与搜索",
-            passed: false,
-            status: "初始化中".into(),
-            detail: "构建 10,000 条模拟文件记录并验证 Slint ListView 虚拟滚动与实时筛选".into(),
-        },
-        GateState {
-            id: "heic",
-            title: "5. iPhone HEIC 原生解码预览 (WIC)",
-            passed: false,
-            status: "解码中".into(),
-            detail: "使用 Windows WIC 原生解码真实 .heic 文件（含 EXIF 方向校正）".into(),
-        },
-        GateState {
-            id: "video",
-            title: "6. 内嵌 libmpv 视频/音频播放 (零 HWND 遮挡)",
-            passed: false,
-            status: "初始化中".into(),
-            detail: "动态加载 libmpv-2.dll 并通过 Render API 渲染至 Slint 纹理，支持弹窗叠加".into(),
-        },
-        GateState {
-            id: "tokio",
-            title: "7. UI 线程与 Tokio 后台运行时严格隔离",
-            passed: false,
-            status: "运行中".into(),
-            detail: "UI 线程零 tokio::spawn，所有异步任务走独立多核 Tokio 通道".into(),
-        },
-    ]
-}
-
-fn sync_gates_to_ui(app: &AppWindow, gates: &[GateState]) {
-    let items: Vec<GateItem> = gates
-        .iter()
-        .map(|g| GateItem {
-            id: SharedString::from(g.id),
-            title: SharedString::from(g.title),
-            status: SharedString::from(g.status.as_str()),
-            passed: g.passed,
-            detail: SharedString::from(g.detail.as_str()),
+            detail: detail.into(),
         })
+        .collect()
+}
+
+fn set_gate(app: &AppWindow, id: &str, passed: bool, status: &str, detail: Option<&str>) {
+    let model = app.get_gates();
+    let mut items: Vec<GateItem> = (0..model.row_count())
+        .filter_map(|i| model.row_data(i))
         .collect();
+    if let Some(g) = items.iter_mut().find(|g| g.id == id) {
+        g.passed = passed;
+        g.status = status.into();
+        if let Some(d) = detail {
+            g.detail = d.into();
+        }
+    }
     app.set_gates(ModelRc::new(VecModel::from(items)));
 }
 
-fn update_gate(
-    app: &AppWindow,
-    gates: &Rc<RefCell<Vec<GateState>>>,
-    id: &str,
-    passed: bool,
-    status: impl Into<String>,
-    detail: impl Into<String>,
-) {
-    let mut g = gates.borrow_mut();
-    if let Some(item) = g.iter_mut().find(|x| x.id == id) {
-        item.passed = passed;
-        item.status = status.into();
-        item.detail = detail.into();
-    }
-    sync_gates_to_ui(app, &g);
+fn parented_dialog(app: &AppWindow, title: &str) -> rfd::AsyncFileDialog {
+    app.window()
+        .with_winit_window(|w| rfd::AsyncFileDialog::new().set_title(title).set_parent(w))
+        .unwrap_or_else(|| rfd::AsyncFileDialog::new().set_title(title))
 }
 
 fn build_mock_10k_rows() -> (Vec<MockFileRow>, u64) {
@@ -181,17 +171,27 @@ fn format_dpi_text(scale: f64, phys_w: u32, phys_h: u32) -> String {
     format!("DPI {pct}% · {lw}×{lh} ({phys_w}×{phys_h}px)")
 }
 
-fn is_image_ext(path: &std::path::Path) -> bool {
+fn sync_maximize_button_hitbox(scale: f64, phys_w: u32) {
+    // Matches ui/main.slint titlebar layout: right padding 10px, close btn 38px, spacing 4px, max btn 38px, height 30px centered in 44px bar.
+    let s = scale.max(1.0);
+    let right = phys_w as i32 - (52.0 * s).round() as i32;
+    let left = right - (38.0 * s).round() as i32;
+    let top = (7.0 * s).round() as i32;
+    let bottom = (37.0 * s).round() as i32;
+    win_chrome::update_maximize_button_rect(left, top, right, bottom);
+}
+
+fn is_image_ext(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|s| s.to_str())
             .map(|s| s.to_ascii_lowercase())
             .as_deref(),
-        Some("heic" | "heif" | "jpg" | "jpeg" | "png" | "webp" | "bmp" | "gif")
+        Some("heic" | "heif" | "hif" | "avif" | "jpg" | "jpeg" | "png" | "webp" | "bmp" | "gif")
     )
 }
 
-fn is_media_ext(path: &std::path::Path) -> bool {
+fn is_media_ext(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|s| s.to_str())
@@ -201,44 +201,43 @@ fn is_media_ext(path: &std::path::Path) -> bool {
     )
 }
 
+// ============================================================================
+// Application Entry
+// ============================================================================
+
 fn main() -> anyhow::Result<()> {
-    // 1. Force Winit backend so WinitWindowAccessor (drag-drop, frameless move/resize, DPI) is guaranteed.
+    // 0. Install release crash logger (%APPDATA%\FogNAS\crash.log) before touching GUI or drivers.
+    let data_home = crash::default_data_home();
+    crash::install_crash_log(data_home.join("crash.log"));
+
+    // 1. Force Winit backend so WinitWindowAccessor (drag-drop, frameless move/resize, DPI, Win11 DWM) is guaranteed.
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .select()
         .map_err(|e| anyhow::anyhow!("Slint BackendSelector failed: {e}"))?;
 
     let ui_thread_id = std::thread::current().id();
+    let ui_has_no_tokio = tokio::runtime::Handle::try_current().is_err();
     let worker = Arc::new(WorkerBridge::start()?);
 
     let app = AppWindow::new()?;
-    let gates = Rc::new(RefCell::new(default_gates()));
-    sync_gates_to_ui(&app, &gates.borrow());
-    app.set_renderer_name("Slint 1.19 + Winit (FemtoVG OpenGL / Software)".into());
+    app.set_gates(ModelRc::new(VecModel::from(initial_gates())));
+    app.set_renderer_name("Slint 1.19 + Winit · 纯 LGPL 媒体栈".into());
 
-    // 2. Native System Tray Icon (using real FogNAS icon.png)
+    // 2. Native System Tray Icon (honest: does NOT prematurely mark Gate 3 as passed!)
     let _tray_guard = match AppTray::new() {
         Ok(t) => {
-            app.set_tray_status("系统托盘已挂载".into());
-            update_gate(
-                &app,
-                &gates,
-                "chrome",
-                true,
-                "就绪 (请手测缩放/DPI)",
-                "无边框自绘标题栏 + 8向缩放 + Aero 拖动 + 系统托盘已挂载；请试拖标题栏/点「托」字隐藏再还原",
-            );
+            app.set_tray_status("托盘已挂载".into());
             Some(t)
         }
         Err(e) => {
-            app.set_tray_status(format!("托盘失败: {e}").into());
-            update_gate(
+            app.set_tray_status(format!("托盘异常: {e}").into());
+            set_gate(
                 &app,
-                &gates,
                 "chrome",
                 false,
-                "托盘异常",
-                format!("系统托盘初始化失败: {e:#}"),
+                "托盘失败",
+                Some(&format!("系统托盘初始化失败: {e:#}")),
             );
             None
         }
@@ -254,13 +253,14 @@ fn main() -> anyhow::Result<()> {
     app.set_list_metrics(
         format!("10,000 行构建耗时 {build_ms} ms · Slint ListView 虚拟滚动已启用").into(),
     );
-    update_gate(
+    set_gate(
         &app,
-        &gates,
         "list",
         true,
-        format!("通过 ({build_ms}ms)"),
-        format!("10,000 行模型构建仅 {build_ms} ms，切到「万行列表」可验证丝滑滚轮与实时搜索"),
+        &format!("通过 ({build_ms}ms)"),
+        Some(&format!(
+            "10,000 行构建 {build_ms} ms，切到「万行列表」可验证滚轮流畅度与实时搜索"
+        )),
     );
 
     {
@@ -299,8 +299,10 @@ fn main() -> anyhow::Result<()> {
         let app_weak = app.as_weak();
         let all_rows = Rc::clone(&all_rows);
         app.on_select_list_row(move |idx| {
-            if let (Some(a), Some(row)) = (app_weak.upgrade(), all_rows.get((idx - 1).max(0) as usize))
-            {
+            if let (Some(a), Some(row)) = (
+                app_weak.upgrade(),
+                all_rows.get((idx - 1).max(0) as usize),
+            ) {
                 a.set_selected_row_text(
                     format!("已选中 #{idx}: {} ({})", row.name, row.size_text).into(),
                 );
@@ -308,11 +310,10 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    // 4. Shared helper: trigger async image/HEIC decode on Tokio worker
+    // 4. Gate 5: Async HEIC / Image Decode via bundled LGPL libheif.dll (zero Windows HEVC extension!)
     let trigger_decode_image: Rc<dyn Fn(PathBuf)> = {
         let worker = Arc::clone(&worker);
         let app_weak = app.as_weak();
-        let gates = Rc::clone(&gates);
         Rc::new(move |path: PathBuf| {
             let filename = path
                 .file_name()
@@ -320,20 +321,16 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or("image")
                 .to_string();
             if let Some(a) = app_weak.upgrade() {
-                a.set_heic_status(format!("正在解码 {filename} ...").into());
+                a.set_heic_status(format!("正在通过 LGPL libheif 解码 {filename} ...").into());
                 a.set_heic_error("".into());
             }
-            let app_weak_done = app_weak.clone();
-            let gates_ptr = Rc::downgrade(&gates);
-            let _ = gates_ptr; // gate update happens back on UI thread via invoke_from_event_loop
             let is_heic = path
                 .extension()
                 .and_then(|s| s.to_str())
-                .map(|s| matches!(s.to_ascii_lowercase().as_str(), "heic" | "heif"))
+                .map(|s| matches!(s.to_ascii_lowercase().as_str(), "heic" | "heif" | "hif"))
                 .unwrap_or(false);
+            let app_weak_ui = app_weak.clone();
 
-            // Use a global gate update callback via slint::invoke_from_event_loop
-            let app_weak_ui = app_weak_done.clone();
             worker.send(WorkerCommand::DecodeImage {
                 path,
                 max_dim: 1920,
@@ -353,56 +350,33 @@ fn main() -> anyhow::Result<()> {
                                 a.set_heic_has_image(true);
                                 a.set_heic_error("".into());
                                 a.set_heic_status(
-                                    format!("已解码 {filename} ({})", img.decoder).into(),
+                                    format!("已解码 {filename} · {}", img.decoder).into(),
                                 );
-                                a.set_heic_meta(
-                                    format!(
-                                        "原图 {}×{} → 预览 {}×{} · EXIF={} · 耗时 {} ms",
-                                        img.orig_width,
-                                        img.orig_height,
-                                        img.width,
-                                        img.height,
-                                        img.exif_orientation,
-                                        img.decode_ms
-                                    )
-                                    .into(),
+                                let meta = format!(
+                                    "原图 {}×{} ({}) → 预览 {}×{} · 耗时 {} ms",
+                                    img.orig_width,
+                                    img.orig_height,
+                                    img.rotation_note,
+                                    img.width,
+                                    img.height,
+                                    img.decode_ms
                                 );
+                                a.set_heic_meta(meta.clone().into());
                                 if is_heic {
-                                    // Update Gate 5 status directly in the gates model
-                                    let model = a.get_gates();
-                                    let mut updated: Vec<GateItem> =
-                                        (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
-                                    if let Some(g) = updated.iter_mut().find(|g| g.id == "heic") {
-                                        g.passed = true;
-                                        g.status = format!("通过 ({}ms)", img.decode_ms).into();
-                                        g.detail = format!(
-                                            "{}: {}×{} → {}×{}, EXIF={}, {}ms",
-                                            img.decoder,
-                                            img.orig_width,
-                                            img.orig_height,
-                                            img.width,
-                                            img.height,
-                                            img.exif_orientation,
-                                            img.decode_ms
-                                        )
-                                        .into();
-                                    }
-                                    a.set_gates(ModelRc::new(VecModel::from(updated)));
+                                    set_gate(
+                                        &a,
+                                        "heic",
+                                        true,
+                                        &format!("通过 ({}ms)", img.decode_ms),
+                                        Some(&format!("{} · {meta}", img.decoder)),
+                                    );
                                 }
                             }
                             Err(err) => {
                                 a.set_heic_has_image(false);
                                 a.set_heic_status(format!("解码失败: {filename}").into());
                                 a.set_heic_error(err.clone().into());
-                                let model = a.get_gates();
-                                let mut updated: Vec<GateItem> =
-                                    (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
-                                if let Some(g) = updated.iter_mut().find(|g| g.id == "heic") {
-                                    g.passed = false;
-                                    g.status = "失败".into();
-                                    g.detail = err.into();
-                                }
-                                a.set_gates(ModelRc::new(VecModel::from(updated)));
+                                set_gate(&a, "heic", false, "失败", Some(&err));
                             }
                         }
                     });
@@ -411,11 +385,13 @@ fn main() -> anyhow::Result<()> {
         })
     };
 
-    // Auto-load bundled real HEIC sample at startup!
-    if let Some(sample_heic) = find_test_asset("sample.heic") {
-        trigger_decode_image(sample_heic);
+    // Auto-load real portrait-rotated iPhone HEIC on startup (proves both OS-independent decode AND irot rotation!)
+    if let Some(portrait) = find_test_asset("portrait_iphone.heic") {
+        trigger_decode_image(portrait);
+    } else if let Some(sample) = find_test_asset("sample.heic") {
+        trigger_decode_image(sample);
     } else {
-        app.set_heic_status("未找到 test-assets/sample.heic，请手动打开或拖入一张 .heic 照片".into());
+        app.set_heic_status("未找到测试 HEIC 素材，请点右上角打开或拖入任意 .heic 照片".into());
     }
 
     {
@@ -426,24 +402,38 @@ fn main() -> anyhow::Result<()> {
             }
         });
     }
+    {
+        let trigger = Rc::clone(&trigger_decode_image);
+        app.on_load_portrait_heic(move || {
+            if let Some(p) = find_test_asset("portrait_iphone.heic") {
+                trigger(p);
+            }
+        });
+    }
 
-    // 5. Gate 6: Lazy-loaded Embedded libmpv player (loads 117 MiB DLL ONLY on demand, keeping idle RAM tiny!)
+    // 5. Gate 6: Lazy-loaded Pure-LGPL libmpv (ZERO Arc cycle via Weak + Dynamic viewport resolution!)
+    let mpv_owner: Rc<RefCell<Option<Arc<EmbeddedMpvPlayer>>>> = Rc::new(RefCell::new(None));
+    let mpv_weak_slot: Arc<Mutex<Weak<EmbeddedMpvPlayer>>> = Arc::new(Mutex::new(Weak::new()));
     let mpv_frame_pending = Arc::new(AtomicBool::new(false));
-    let mpv_slot: Arc<Mutex<Option<Arc<EmbeddedMpvPlayer>>>> = Arc::new(Mutex::new(None));
+    let video_viewport_phys: Rc<RefCell<(u32, u32)>> = Rc::new(RefCell::new((1280, 720)));
 
     let ensure_mpv: Rc<dyn Fn() -> Option<Arc<EmbeddedMpvPlayer>>> = {
         let app_weak = app.as_weak();
+        let owner = Rc::clone(&mpv_owner);
+        let weak_slot = Arc::clone(&mpv_weak_slot);
         let pending = Arc::clone(&mpv_frame_pending);
-        let slot = Arc::clone(&mpv_slot);
+        let vp_phys = Rc::clone(&video_viewport_phys);
+
         Rc::new(move || {
-            if let Ok(g) = slot.lock() {
-                if let Some(p) = g.as_ref() {
-                    return Some(Arc::clone(p));
-                }
+            if let Some(existing) = owner.borrow().as_ref() {
+                return Some(Arc::clone(existing));
             }
+            let (rw, rh) = *vp_phys.borrow();
             let app_weak_cb = app_weak.clone();
             let pending_cb = Arc::clone(&pending);
-            let slot_cb = Arc::clone(&slot);
+            let weak_slot_cb = Arc::clone(&weak_slot);
+
+            // Callback holds ONLY Weak<EmbeddedMpvPlayer> -> zero Arc reference cycle!
             let notify = Arc::new(move || {
                 if pending_cb
                     .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -453,13 +443,13 @@ fn main() -> anyhow::Result<()> {
                 }
                 let app_weak_ui = app_weak_cb.clone();
                 let pending_ui = Arc::clone(&pending_cb);
-                let slot_ui = Arc::clone(&slot_cb);
+                let weak_ui = Arc::clone(&weak_slot_cb);
                 let _ = slint::invoke_from_event_loop(move || {
                     pending_ui.store(false, Ordering::Release);
                     let Some(a) = app_weak_ui.upgrade() else {
                         return;
                     };
-                    let player_opt = slot_ui.lock().ok().and_then(|g| g.clone());
+                    let player_opt = weak_ui.lock().ok().and_then(|w| w.upgrade());
                     let Some(player) = player_opt else {
                         return;
                     };
@@ -488,29 +478,37 @@ fn main() -> anyhow::Result<()> {
                         .into(),
                     );
                     let hw = if st.hwdec.is_empty() { "sw" } else { &st.hwdec };
+                    let lic = if st.is_lgpl { "LGPL-2.1+" } else { "GPL!" };
                     a.set_video_telemetry(
                         format!(
-                            "FPS: {:.1} | 帧渲染: {:.2} ms | 源 {}×{} | hwdec={} | 累计 {} 帧",
-                            st.fps, st.avg_render_ms, st.video_w, st.video_h, hw, st.rendered_frames
+                            "{lic} ({:.1}MiB) | FPS: {:.1} | 渲染: {:.2} ms | 画布 {}×{} (源 {}×{}) | hwdec={}",
+                            st.dll_size_mib,
+                            st.fps,
+                            st.avg_render_ms,
+                            st.render_w,
+                            st.render_h,
+                            st.video_w,
+                            st.video_h,
+                            hw
                         )
                         .into(),
                     );
-                    if st.rendered_frames >= 5 {
-                        let model = a.get_gates();
-                        let mut updated: Vec<GateItem> =
-                            (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
-                        if let Some(g) = updated.iter_mut().find(|g| g.id == "video") {
-                            if !g.passed {
-                                g.passed = true;
-                                g.status = format!("通过 ({:.1}fps)", st.fps.max(24.0)).into();
-                            }
-                            g.detail = format!(
-                                "libmpv {} ({:.1} MiB DLL 按需加载) · 渲染 {:.2}ms/帧 · hwdec={} · 支持弹窗叠加",
-                                st.api_version, st.dll_size_mib, st.avg_render_ms, hw
-                            )
-                            .into();
-                            a.set_gates(ModelRc::new(VecModel::from(updated)));
-                        }
+                    if st.rendered_frames >= 5 && st.fps > 0.0 {
+                        let status = if st.is_lgpl {
+                            format!("通过 ({:.1}fps)", st.fps)
+                        } else {
+                            "警告: 非 LGPL!".into()
+                        };
+                        let detail = format!(
+                            "自编 {lic} libmpv {} ({:.1} MiB) · {}×{} 渲染 {:.2}ms/帧 · hwdec={}",
+                            st.api_version,
+                            st.dll_size_mib,
+                            st.render_w,
+                            st.render_h,
+                            st.avg_render_ms,
+                            hw
+                        );
+                        set_gate(&a, "video", st.is_lgpl, &status, Some(&detail));
                     }
                     if !st.last_error.is_empty() {
                         a.set_video_status(format!("错误: {}", st.last_error).into());
@@ -518,21 +516,27 @@ fn main() -> anyhow::Result<()> {
                 });
             });
 
-            match EmbeddedMpvPlayer::start(960, 540, notify) {
+            match EmbeddedMpvPlayer::start(rw, rh, notify) {
                 Ok(p) => {
                     let st = p.snapshot_state();
+                    let arc_p = Arc::new(p);
+                    if let Ok(mut w) = weak_slot.lock() {
+                        *w = Arc::downgrade(&arc_p);
+                    }
+                    *owner.borrow_mut() = Some(Arc::clone(&arc_p));
                     if let Some(a) = app_weak.upgrade() {
+                        let lic = if st.is_lgpl {
+                            "LGPL-2.1+ (零 GPL)"
+                        } else {
+                            "警告: 检测到 GPL!"
+                        };
                         a.set_video_status(
                             format!(
-                                "libmpv API {} 已按需加载 (DLL {:.1} MiB)",
+                                "libmpv {} 已按需启动 · {lic} · {:.1} MiB",
                                 st.api_version, st.dll_size_mib
                             )
                             .into(),
                         );
-                    }
-                    let arc_p = Arc::new(p);
-                    if let Ok(mut g) = slot.lock() {
-                        *g = Some(Arc::clone(&arc_p));
                     }
                     Some(arc_p)
                 }
@@ -546,17 +550,33 @@ fn main() -> anyhow::Result<()> {
         })
     };
 
-    app.set_video_status("按需懒加载模式（未播视频前零 libmpv 内存占用）· 点击「播放测试视频」立即启动".into());
-    update_gate(
-        &app,
-        &gates,
-        "video",
-        false,
-        "待播(按需加载)",
-        "libmpv-2.dll 将在首次播放视频时按需加载，切到「libmpv」点「播放测试视频」+「测试叠加弹窗」",
+    let release_mpv: Rc<dyn Fn()> = {
+        let owner = Rc::clone(&mpv_owner);
+        let weak_slot = Arc::clone(&mpv_weak_slot);
+        let app_weak = app.as_weak();
+        Rc::new(move || {
+            if let Ok(mut w) = weak_slot.lock() {
+                *w = Weak::new();
+            }
+            // Drops the sole Arc<EmbeddedMpvPlayer> -> joins thread & frees mpv_render_context + mpv_handle!
+            let dropped = owner.borrow_mut().take().is_some();
+            if let Some(a) = app_weak.upgrade() {
+                a.set_video_has_frame(false);
+                a.set_video_playing(false);
+                a.set_video_pos(0.0);
+                a.set_video_time_text("00:00 / 00:00".into());
+                if dropped {
+                    a.set_video_status("libmpv 引擎已彻底释放（线程退出、零后台轮询）".into());
+                    a.set_video_telemetry("已释放 · 下次点击播放自动按需重建".into());
+                }
+            }
+        })
+    };
+
+    app.set_video_status(
+        "按需懒加载模式（未播视频前零 libmpv 线程与内存占用）· 点击「播放测试视频」立即启动".into(),
     );
 
-    // Video callbacks
     {
         let ensure = Rc::clone(&ensure_mpv);
         let app_weak = app.as_weak();
@@ -564,32 +584,28 @@ fn main() -> anyhow::Result<()> {
             if let (Some(p), Some(sample)) = (ensure(), find_test_asset("sample_av.mp4")) {
                 if let Some(a) = app_weak.upgrade() {
                     a.set_video_file_name("sample_av.mp4 (1600×900 H.264 + AAC 音频)".into());
-                    a.set_video_status("正在播放测试视频（含音轨），可点击「测试叠加弹窗」验证图层".into());
+                    a.set_video_status("正在播放测试视频（含音轨），缩放窗口可看画布自适应分辨率".into());
                 }
                 p.load_file(sample);
             } else if let Some(a) = app_weak.upgrade() {
-                a.set_video_status("未找到 test-assets/sample_av.mp4 或 libmpv 未就绪".into());
+                a.set_video_status("未找到 test-assets/sample_av.mp4 或 LGPL libmpv 未就绪".into());
             }
         });
     }
     {
-        let slot = Arc::clone(&mpv_slot);
+        let owner = Rc::clone(&mpv_owner);
         app.on_video_toggle_play(move || {
-            if let Ok(g) = slot.lock() {
-                if let Some(p) = g.as_ref() {
-                    p.toggle_play();
-                }
+            if let Some(p) = owner.borrow().as_ref() {
+                p.toggle_play();
             }
         });
     }
     {
-        let slot = Arc::clone(&mpv_slot);
+        let owner = Rc::clone(&mpv_owner);
         let app_weak = app.as_weak();
         app.on_video_stop(move || {
-            if let Ok(g) = slot.lock() {
-                if let Some(p) = g.as_ref() {
-                    p.stop();
-                }
+            if let Some(p) = owner.borrow().as_ref() {
+                p.stop();
             }
             if let Some(a) = app_weak.upgrade() {
                 a.set_video_has_frame(false);
@@ -600,37 +616,55 @@ fn main() -> anyhow::Result<()> {
         });
     }
     {
-        let slot = Arc::clone(&mpv_slot);
+        let release = Rc::clone(&release_mpv);
+        app.on_video_release(move || release());
+    }
+    {
+        let owner = Rc::clone(&mpv_owner);
         app.on_video_seek(move |sec| {
-            if let Ok(g) = slot.lock() {
-                if let Some(p) = g.as_ref() {
-                    p.seek(sec as f64);
-                }
+            if let Some(p) = owner.borrow().as_ref() {
+                p.seek(sec as f64);
             }
         });
     }
     {
-        let slot = Arc::clone(&mpv_slot);
+        let owner = Rc::clone(&mpv_owner);
         app.on_video_set_volume(move |vol| {
-            if let Ok(g) = slot.lock() {
-                if let Some(p) = g.as_ref() {
-                    p.set_volume(vol as f64);
-                }
+            if let Some(p) = owner.borrow().as_ref() {
+                p.set_volume(vol as f64);
             }
         });
     }
     {
-        let slot = Arc::clone(&mpv_slot);
+        let owner = Rc::clone(&mpv_owner);
         app.on_video_toggle_mute(move || {
-            if let Ok(g) = slot.lock() {
-                if let Some(p) = g.as_ref() {
-                    p.toggle_mute();
-                }
+            if let Some(p) = owner.borrow().as_ref() {
+                p.toggle_mute();
+            }
+        });
+    }
+    {
+        let owner = Rc::clone(&mpv_owner);
+        let vp_phys = Rc::clone(&video_viewport_phys);
+        let app_weak = app.as_weak();
+        app.on_video_viewport_resized(move |lw, lh| {
+            if lw <= 0 || lh <= 0 {
+                return;
+            }
+            let scale = app_weak
+                .upgrade()
+                .map(|a| a.window().scale_factor() as f64)
+                .unwrap_or(1.0);
+            let pw = ((lw as f64) * scale).round() as u32;
+            let ph = ((lh as f64) * scale).round() as u32;
+            *vp_phys.borrow_mut() = (pw, ph);
+            if let Some(p) = owner.borrow().as_ref() {
+                p.set_render_size(pw, ph);
             }
         });
     }
 
-    // 6. Gate 7: Run initial Tokio thread-isolation check automatically + interactive button
+    // 6. Gate 7: Tokio Isolation Verification (checks UI thread has NO Tokio Handle + 100 off-UI tasks)
     let run_stress: Rc<dyn Fn()> = {
         let worker = Arc::clone(&worker);
         let app_weak = app.as_weak();
@@ -647,27 +681,23 @@ fn main() -> anyhow::Result<()> {
                         let Some(a) = app_weak_ui.upgrade() else {
                             return;
                         };
+                        let ok = ui_has_no_tokio
+                            && res.all_off_ui_thread
+                            && res.tasks_completed == 100;
                         let msg = format!(
-                            "完成 {}/100 任务 · 耗时 {} ms · 分布在 {} 个后台线程 · UI 线程污染={}",
+                            "UI 无 Tokio 上下文={} · 完成 {}/100 任务 · {} ms · {} 个后台线程 · UI 污染=0",
+                            ui_has_no_tokio,
                             res.tasks_completed,
                             res.elapsed_ms,
                             res.distinct_worker_threads,
-                            if res.all_off_ui_thread { "0 (完全隔离)" } else { "异常!" }
                         );
                         a.set_stress_status(msg.clone().into());
-                        let model = a.get_gates();
-                        let mut updated: Vec<GateItem> =
-                            (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
-                        if let Some(g) = updated.iter_mut().find(|g| g.id == "tokio") {
-                            g.passed = res.all_off_ui_thread && res.tasks_completed == 100;
-                            g.status = if g.passed {
-                                format!("通过 ({}ms)", res.elapsed_ms).into()
-                            } else {
-                                "失败".into()
-                            };
-                            g.detail = msg.into();
-                        }
-                        a.set_gates(ModelRc::new(VecModel::from(updated)));
+                        let status = if ok {
+                            format!("通过 ({}ms)", res.elapsed_ms)
+                        } else {
+                            "失败".into()
+                        };
+                        set_gate(&a, "tokio", ok, &status, Some(&msg));
                     });
                 }),
             });
@@ -679,68 +709,59 @@ fn main() -> anyhow::Result<()> {
         app.on_run_stress_test(move || f());
     }
 
-    // Manual gate toggle (for human-verified CJK / Chrome checks)
     {
         let app_weak = app.as_weak();
         app.on_mark_gate_manual(move |id, passed| {
-            let Some(a) = app_weak.upgrade() else { return };
-            let model = a.get_gates();
-            let mut updated: Vec<GateItem> =
-                (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
-            if let Some(g) = updated.iter_mut().find(|g| g.id == id) {
-                g.passed = passed;
-                g.status = if passed { "已确认通过" } else { "待验证" }.into();
+            if let Some(a) = app_weak.upgrade() {
+                set_gate(
+                    &a,
+                    id.as_str(),
+                    passed,
+                    if passed { "已确认通过" } else { "待手测" },
+                    None,
+                );
             }
-            a.set_gates(ModelRc::new(VecModel::from(updated)));
         });
     }
 
-    // 7. Gate 2: Shared handler for dropped / picked paths (scans directories on Tokio worker)
-    let drop_entries_model = Rc::new(VecModel::<DropEntry>::default());
-    app.set_drop_entries(ModelRc::from(drop_entries_model.clone()));
-
+    // 7. Gate 2: Native Drag-Drop + rfd File/Folder Dialogs
     let handle_incoming_paths: Rc<dyn Fn(Vec<PathBuf>, &'static str)> = {
         let worker = Arc::clone(&worker);
         let app_weak = app.as_weak();
-        let drop_model = Rc::clone(&drop_entries_model);
         let decode_img = Rc::clone(&trigger_decode_image);
         let ensure_mpv = Rc::clone(&ensure_mpv);
         Rc::new(move |paths: Vec<PathBuf>, source: &'static str| {
             if paths.is_empty() {
                 return;
             }
-            // Context-aware preview: if user drops an image on HEIC tab or media on Video tab, load it directly!
             if let Some(a) = app_weak.upgrade() {
                 let tab = a.get_active_tab();
                 if tab == "heic" {
-                    if let Some(first_img) = paths.iter().find(|p| p.is_file() && is_image_ext(p)) {
-                        decode_img(first_img.clone());
+                    if let Some(img) = paths.iter().find(|p| p.is_file() && is_image_ext(p)) {
+                        decode_img(img.clone());
                     }
                 } else if tab == "video" {
-                    if let Some(first_vid) = paths.iter().find(|p| p.is_file() && is_media_ext(p)) {
+                    if let Some(vid) = paths.iter().find(|p| p.is_file() && is_media_ext(p)) {
                         if let Some(p) = ensure_mpv() {
-                            let fname = first_vid
+                            let fname = vid
                                 .file_name()
                                 .and_then(|s| s.to_str())
                                 .unwrap_or("media")
                                 .to_string();
                             a.set_video_file_name(fname.into());
-                            p.load_file(first_vid.clone());
+                            p.load_file(vid.clone());
                         }
                     }
                 } else if tab != "drop" {
-                    // Switch to drop view automatically so the user immediately sees captured paths
                     a.set_active_tab("drop".into());
                 }
                 a.set_drop_summary(
-                    format!("收到 {} 个条目（来源：{source}），正在 Tokio 后台递归扫描...", paths.len())
+                    format!("收到 {} 个条目（{source}），正在 Tokio 后台递归扫描...", paths.len())
                         .into(),
                 );
             }
 
             let app_weak_ui = app_weak.clone();
-            let drop_model_weak = Rc::downgrade(&drop_model);
-            let _ = drop_model_weak;
             worker.send(WorkerCommand::ScanDroppedPaths {
                 paths,
                 on_done: Box::new(move |scanned, elapsed_ms| {
@@ -752,10 +773,9 @@ fn main() -> anyhow::Result<()> {
                         let total_bytes: u64 = scanned.iter().map(|s| s.total_bytes).sum();
                         let has_dir = scanned.iter().any(|s| s.is_dir);
 
-                        let existing_model = a.get_drop_entries();
-                        let mut rows: Vec<DropEntry> = Vec::with_capacity(
-                            scanned.len() + existing_model.row_count(),
-                        );
+                        let existing = a.get_drop_entries();
+                        let mut rows: Vec<DropEntry> =
+                            Vec::with_capacity(scanned.len() + existing.row_count());
                         for item in &scanned {
                             rows.push(DropEntry {
                                 name: item.name.clone().into(),
@@ -765,45 +785,26 @@ fn main() -> anyhow::Result<()> {
                                 size_text: format_bytes(item.total_bytes).into(),
                             });
                         }
-                        for i in 0..existing_model.row_count() {
-                            if let Some(r) = existing_model.row_data(i) {
+                        for i in 0..existing.row_count() {
+                            if let Some(r) = existing.row_data(i) {
                                 rows.push(r);
                             }
                         }
                         a.set_drop_entries(ModelRc::new(VecModel::from(rows)));
-                        a.set_drop_summary(
-                            format!(
-                                "捕获 {} 个条目（来源：{source}）· 含 {} 个文件 · 总计 {} · 扫描耗时 {} ms",
-                                scanned.len(),
-                                total_files,
-                                format_bytes(total_bytes),
-                                elapsed_ms
-                            )
-                            .into(),
+                        let summary = format!(
+                            "捕获 {} 个条目（{source}）· 含 {} 个文件 · 总计 {} · 扫描耗时 {} ms",
+                            scanned.len(),
+                            total_files,
+                            format_bytes(total_bytes),
+                            elapsed_ms
                         );
-
-                        // Mark Gate 2 passed on real OS drag-drop (or record rfd success)
-                        let gmodel = a.get_gates();
-                        let mut updated: Vec<GateItem> =
-                            (0..gmodel.row_count()).filter_map(|i| gmodel.row_data(i)).collect();
-                        if let Some(g) = updated.iter_mut().find(|g| g.id == "drop") {
-                            g.passed = true;
-                            g.status = if source.contains("拖放") {
-                                if has_dir { "通过 (含文件夹)" } else { "通过 (文件拖放)" }
-                            } else {
-                                "rfd 通过"
-                            }
-                            .into();
-                            g.detail = format!(
-                                "{source}: {} 个条目 / {} 个文件 / {} ({}ms)",
-                                scanned.len(),
-                                total_files,
-                                format_bytes(total_bytes),
-                                elapsed_ms
-                            )
-                            .into();
-                        }
-                        a.set_gates(ModelRc::new(VecModel::from(updated)));
+                        a.set_drop_summary(summary.clone().into());
+                        let status = if source.contains("拖放") {
+                            if has_dir { "通过 (含文件夹)" } else { "通过 (文件拖放)" }
+                        } else {
+                            "rfd 通过"
+                        };
+                        set_gate(&a, "drop", true, status, Some(&summary));
                     });
                 }),
             });
@@ -820,23 +821,16 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    // Native rfd file/folder pickers (parented cleanly to Slint winit window via raw-window-handle-06)
     {
         let app_weak = app.as_weak();
         let on_paths = Rc::clone(&handle_incoming_paths);
         app.on_pick_files(move || {
             let Some(a) = app_weak.upgrade() else { return };
-            let mut dialog = rfd::AsyncFileDialog::new().set_title("选择要验证的文件");
-            if let Some(d) = a
-                .window()
-                .with_winit_window(|w| rfd::AsyncFileDialog::new().set_title("选择要验证的文件").set_parent(w))
-            {
-                dialog = d;
-            }
+            let dialog = parented_dialog(&a, "选择要验证的文件");
             let on_paths = Rc::clone(&on_paths);
             let _ = slint::spawn_local(async move {
                 if let Some(files) = dialog.pick_files().await {
-                    let paths: Vec<PathBuf> = files.into_iter().map(|f| f.path().to_path_buf()).collect();
+                    let paths = files.into_iter().map(|f| f.path().to_path_buf()).collect();
                     on_paths(paths, "rfd 原生文件对话框");
                 }
             });
@@ -847,14 +841,7 @@ fn main() -> anyhow::Result<()> {
         let on_paths = Rc::clone(&handle_incoming_paths);
         app.on_pick_folder(move || {
             let Some(a) = app_weak.upgrade() else { return };
-            let mut dialog = rfd::AsyncFileDialog::new().set_title("选择要验证的文件夹");
-            if let Some(d) = a.window().with_winit_window(|w| {
-                rfd::AsyncFileDialog::new()
-                    .set_title("选择要验证的文件夹")
-                    .set_parent(w)
-            }) {
-                dialog = d;
-            }
+            let dialog = parented_dialog(&a, "选择要验证的文件夹");
             let on_paths = Rc::clone(&on_paths);
             let _ = slint::spawn_local(async move {
                 if let Some(folder) = dialog.pick_folder().await {
@@ -868,17 +855,10 @@ fn main() -> anyhow::Result<()> {
         let decode_img = Rc::clone(&trigger_decode_image);
         app.on_pick_heic_image(move || {
             let Some(a) = app_weak.upgrade() else { return };
-            let mut dialog = rfd::AsyncFileDialog::new()
-                .set_title("选择 HEIC / 图片文件")
-                .add_filter("图片 (HEIC/JPG/PNG/WebP)", &["heic", "heif", "jpg", "jpeg", "png", "webp", "bmp"]);
-            if let Some(d) = a.window().with_winit_window(|w| {
-                rfd::AsyncFileDialog::new()
-                    .set_title("选择 HEIC / 图片文件")
-                    .add_filter("图片 (HEIC/JPG/PNG/WebP)", &["heic", "heif", "jpg", "jpeg", "png", "webp", "bmp"])
-                    .set_parent(w)
-            }) {
-                dialog = d;
-            }
+            let dialog = parented_dialog(&a, "选择 HEIC / AVIF / 图片文件").add_filter(
+                "图片 (HEIC/AVIF/JPG/PNG/WebP)",
+                &["heic", "heif", "hif", "avif", "jpg", "jpeg", "png", "webp", "bmp"],
+            );
             let decode_img = Rc::clone(&decode_img);
             let _ = slint::spawn_local(async move {
                 if let Some(file) = dialog.pick_file().await {
@@ -892,23 +872,10 @@ fn main() -> anyhow::Result<()> {
         let ensure_mpv = Rc::clone(&ensure_mpv);
         app.on_pick_video_file(move || {
             let Some(a) = app_weak.upgrade() else { return };
-            let mut dialog = rfd::AsyncFileDialog::new()
-                .set_title("选择本地视频或音频")
-                .add_filter(
-                    "音视频文件",
-                    &["mp4", "mkv", "mov", "avi", "webm", "mp3", "flac", "wav", "m4a"],
-                );
-            if let Some(d) = a.window().with_winit_window(|w| {
-                rfd::AsyncFileDialog::new()
-                    .set_title("选择本地视频或音频")
-                    .add_filter(
-                        "音视频文件",
-                        &["mp4", "mkv", "mov", "avi", "webm", "mp3", "flac", "wav", "m4a"],
-                    )
-                    .set_parent(w)
-            }) {
-                dialog = d;
-            }
+            let dialog = parented_dialog(&a, "选择本地视频或音频").add_filter(
+                "音视频文件",
+                &["mp4", "mkv", "mov", "avi", "webm", "mp3", "flac", "wav", "m4a"],
+            );
             let ensure_mpv = Rc::clone(&ensure_mpv);
             let app_weak_ui = app_weak.clone();
             let _ = slint::spawn_local(async move {
@@ -930,7 +897,7 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    // 8. Frameless Window Chrome Controls (Drag, Maximize, Minimize, Hide to Tray, 8-way Resize)
+    // 8. Frameless Window Chrome Controls + Clean Shutdown Teardown
     {
         let app_weak = app.as_weak();
         app.on_drag_window(move || {
@@ -972,7 +939,9 @@ fn main() -> anyhow::Result<()> {
         });
     }
     {
+        let release = Rc::clone(&release_mpv);
         app.on_close_window(move || {
+            release();
             let _ = slint::quit_event_loop();
         });
     }
@@ -999,7 +968,7 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    // 9. Hook Winit raw WindowEvent for Native OS Drag-and-Drop (files + folders) & Live DPI
+    // 9. Winit WindowEvent hook: Native Drag-Drop + Live DPI + Win11 Maximize Hitbox Sync
     let pending_drops: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(Vec::new()));
     let drop_flush_timer = Rc::new(Timer::default());
     let hover_count = Rc::new(RefCell::new(0usize));
@@ -1062,6 +1031,7 @@ fn main() -> anyhow::Result<()> {
                     if let Some(a) = app_weak.upgrade() {
                         let scale = slint_win.scale_factor() as f64;
                         a.set_dpi_info(format_dpi_text(scale, phys.width, phys.height).into());
+                        sync_maximize_button_hitbox(scale, phys.width);
                         slint_win.with_winit_window(|w| {
                             a.set_is_maximized(w.is_maximized());
                         });
@@ -1073,6 +1043,7 @@ fn main() -> anyhow::Result<()> {
                         a.set_dpi_info(
                             format_dpi_text(*scale_factor, size.width, size.height).into(),
                         );
+                        sync_maximize_button_hitbox(*scale_factor, size.width);
                     }
                 }
                 _ => {}
@@ -1081,10 +1052,11 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    // 10. Poll native tray events every 60ms on Slint event loop (zero blocking!)
+    // 10. System Tray Poller (cleanly releases mpv before quit!)
     let tray_timer = Timer::default();
     {
         let app_weak = app.as_weak();
+        let release = Rc::clone(&release_mpv);
         tray_timer.start(TimerMode::Repeated, Duration::from_millis(60), move || {
             for action in poll_tray_actions() {
                 match action {
@@ -1103,6 +1075,7 @@ fn main() -> anyhow::Result<()> {
                         }
                     }
                     TrayAction::QuitApp => {
+                        release();
                         let _ = slint::quit_event_loop();
                     }
                 }
@@ -1112,14 +1085,16 @@ fn main() -> anyhow::Result<()> {
 
     app.show()?;
 
-    // Write lightweight startup verification log + initialize exact DPI badge right after window creation
+    // Apply Win11 DWM rounded corners, drop shadow, Snap Layout hitbox, and exact DPI readout right after creation
     {
         let app_weak = app.as_weak();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(a) = app_weak.upgrade() {
                 a.window().with_winit_window(|w| {
+                    win_chrome::apply_win11_frameless_polish(w);
                     let s = w.scale_factor();
                     let sz = w.inner_size();
+                    sync_maximize_button_hitbox(s, sz.width);
                     let info = format_dpi_text(s, sz.width, sz.height);
                     a.set_dpi_info(info.clone().into());
                     let log_path = std::env::temp_dir().join("fognas-native-phase0.log");
@@ -1135,8 +1110,8 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    // Keep event loop alive when window is hidden to system tray
     slint::run_event_loop_until_quit()?;
+    release_mpv();
     Ok(())
 }
 

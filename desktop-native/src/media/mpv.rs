@@ -103,11 +103,10 @@ impl MpvApi {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
                 candidates.push(dir.join("libmpv-2.dll"));
-                candidates.push(dir.join("vendor").join("libmpv").join("libmpv-2.dll"));
-                // Also support running from target/debug or target/release inside desktop-native/
+                candidates.push(dir.join("vendor").join("lgpl-media").join("libmpv-2.dll"));
                 if let Some(p1) = dir.parent() {
                     if let Some(p2) = p1.parent() {
-                        candidates.push(p2.join("vendor").join("libmpv").join("libmpv-2.dll"));
+                        candidates.push(p2.join("vendor").join("lgpl-media").join("libmpv-2.dll"));
                     }
                 }
             }
@@ -115,7 +114,7 @@ impl MpvApi {
         candidates.push(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("vendor")
-                .join("libmpv")
+                .join("lgpl-media")
                 .join("libmpv-2.dll"),
         );
         candidates.push(PathBuf::from("libmpv-2.dll"));
@@ -136,7 +135,7 @@ impl MpvApi {
             }
         }
         Err(anyhow!(
-            "未找到或无法加载 libmpv-2.dll（请放在程序同目录或 desktop-native/vendor/libmpv/）: {last_err}"
+            "未找到或无法加载 LGPL 版 libmpv-2.dll（请先运行 scripts/build-lgpl-media.sh 放在程序同目录或 vendor/lgpl-media/）: {last_err}"
         ))
     }
 
@@ -319,7 +318,7 @@ impl MpvApi {
 }
 
 // ============================================================================
-// Public Embedded Player Handle (Thread-Safe, Isolated off UI Thread)
+// Public Embedded Player Handle (Zero Arc Cycle, Zero Idle Polling, Dynamic Size)
 // ============================================================================
 
 #[derive(Clone)]
@@ -327,19 +326,13 @@ pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
-    #[allow(dead_code)]
-    pub frame_seq: u64,
-    #[allow(dead_code)]
-    pub render_ms: f32,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct MpvState {
-    #[allow(dead_code)]
-    pub ready: bool,
     pub api_version: String,
-    #[allow(dead_code)]
-    pub dll_path: String,
+    pub mpv_configuration: String,
+    pub is_lgpl: bool,
     pub dll_size_mib: f64,
     pub playing: bool,
     pub muted: bool,
@@ -348,6 +341,8 @@ pub struct MpvState {
     pub volume: f64,
     pub video_w: u32,
     pub video_h: u32,
+    pub render_w: u32,
+    pub render_h: u32,
     pub hwdec: String,
     pub fps: f32,
     pub avg_render_ms: f32,
@@ -358,12 +353,11 @@ pub struct MpvState {
 enum MpvCmd {
     Load(PathBuf),
     TogglePlay,
-    #[allow(dead_code)]
-    SetPause(bool),
     Stop,
     Seek(f64),
     SetVolume(f64),
     ToggleMute,
+    Resize(u32, u32),
     Shutdown,
 }
 
@@ -388,8 +382,7 @@ impl WakeSignal {
     fn wait_timeout(&self, dur: Duration) -> bool {
         if let Ok(mut g) = self.dirty.lock() {
             if !*g {
-                let res = self.cv.wait_timeout(g, dur);
-                if let Ok((guard, _)) = res {
+                if let Ok((guard, _)) = self.cv.wait_timeout(g, dur) {
                     g = guard;
                 } else {
                     return false;
@@ -411,6 +404,15 @@ unsafe extern "C" fn on_mpv_render_update(ctx: *mut c_void) {
     }
 }
 
+fn align_render_size(w: u32, h: u32) -> (u32, u32) {
+    // Clamp to [320..=1920] x [180..=1080], width multiple of 16 so stride (w*4) is 64-byte aligned.
+    let cw = w.clamp(320, 1920);
+    let ch = h.clamp(180, 1080);
+    let rw = ((cw + 15) / 16) * 16;
+    let rh = ((ch + 1) / 2) * 2;
+    (rw, rh)
+}
+
 pub struct EmbeddedMpvPlayer {
     cmd_tx: mpsc::Sender<MpvCmd>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
@@ -422,22 +424,19 @@ pub struct EmbeddedMpvPlayer {
 
 impl EmbeddedMpvPlayer {
     /// Starts a dedicated background libmpv thread.
-    /// `on_notify` is called whenever a new frame or state update is available (safe to bridge to Slint).
+    /// IMPORTANT: `on_notify` MUST NOT hold an `Arc<EmbeddedMpvPlayer>` (use `Weak` to avoid cycles!).
     pub fn start(
         render_width: u32,
         render_height: u32,
         on_notify: Arc<dyn Fn() + Send + Sync + 'static>,
     ) -> Result<Self> {
-        // Ensure width is a multiple of 16 so stride (width * 4) is always a multiple of 64 bytes (SIMD fast path).
-        let rw = ((render_width.max(320) + 15) / 16) * 16;
-        let rh = ((render_height.max(180) + 1) / 2) * 2;
+        let (rw, rh) = align_render_size(render_width, render_height);
 
         let (cmd_tx, cmd_rx) = mpsc::channel::<MpvCmd>();
         let latest_frame = Arc::new(Mutex::new(None));
         let state = Arc::new(Mutex::new(MpvState::default()));
         let signal = Arc::new(WakeSignal::new());
         let shutdown_flag = Arc::new(AtomicBool::new(false));
-
         let (init_tx, init_rx) = mpsc::channel::<Result<MpvState>>();
 
         let lf_bg = Arc::clone(&latest_frame);
@@ -480,12 +479,6 @@ impl EmbeddedMpvPlayer {
         self.signal.notify();
     }
 
-    #[allow(dead_code)]
-    pub fn set_pause(&self, paused: bool) {
-        let _ = self.cmd_tx.send(MpvCmd::SetPause(paused));
-        self.signal.notify();
-    }
-
     pub fn stop(&self) {
         let _ = self.cmd_tx.send(MpvCmd::Stop);
         self.signal.notify();
@@ -506,15 +499,17 @@ impl EmbeddedMpvPlayer {
         self.signal.notify();
     }
 
+    pub fn set_render_size(&self, width: u32, height: u32) {
+        let _ = self.cmd_tx.send(MpvCmd::Resize(width, height));
+        self.signal.notify();
+    }
+
     pub fn take_latest_frame(&self) -> Option<VideoFrame> {
         self.latest_frame.lock().ok().and_then(|mut g| g.take())
     }
 
     pub fn snapshot_state(&self) -> MpvState {
-        self.state
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.state.lock().map(|g| g.clone()).unwrap_or_default()
     }
 }
 
@@ -529,10 +524,19 @@ impl Drop for EmbeddedMpvPlayer {
     }
 }
 
+fn check_lgpl_configuration(cfg: &str) -> bool {
+    // mpv built with -Dgpl=false records "-Dgpl=false" (or "gpl=false") in mpv-configuration,
+    // and never records "-Dgpl=true" or "--enable-gpl".
+    let lower = cfg.to_ascii_lowercase();
+    (lower.contains("gpl=false") || lower.contains("--disable-gpl"))
+        && !lower.contains("gpl=true")
+        && !lower.contains("--enable-gpl")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_mpv_thread(
-    rw: u32,
-    rh: u32,
+    init_rw: u32,
+    init_rh: u32,
     cmd_rx: mpsc::Receiver<MpvCmd>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     state: Arc<Mutex<MpvState>>,
@@ -561,7 +565,7 @@ fn run_mpv_thread(
         return;
     }
 
-    let setup_res = (|| -> Result<*mut MpvRenderContext> {
+    let setup_res = (|| -> Result<(*mut MpvRenderContext, String, bool)> {
         api.set_opt(handle, "vo", "libmpv")?;
         let _ = api.set_opt(handle, "hwdec", "auto-copy");
         let _ = api.set_opt(handle, "sws-fast", "yes");
@@ -575,6 +579,11 @@ fn run_mpv_thread(
 
         let rc = unsafe { (api.initialize)(handle) };
         api.check(rc, "mpv_initialize")?;
+
+        let mpv_cfg = api
+            .get_string(handle, "mpv-configuration")
+            .unwrap_or_default();
+        let is_lgpl = check_lgpl_configuration(&mpv_cfg);
 
         let api_type = CString::new("sw")?;
         let mut params = [
@@ -598,11 +607,11 @@ fn run_mpv_thread(
                 Arc::as_ptr(&signal) as *mut c_void,
             );
         }
-        Ok(rctx)
+        Ok((rctx, mpv_cfg, is_lgpl))
     })();
 
-    let rctx = match setup_res {
-        Ok(ctx) => ctx,
+    let (rctx, mpv_configuration, is_lgpl) = match setup_res {
+        Ok(v) => v,
         Err(e) => {
             unsafe { (api.terminate_destroy)(handle) };
             let _ = init_tx.send(Err(e));
@@ -610,20 +619,22 @@ fn run_mpv_thread(
         }
     };
 
+    let mut rw = init_rw;
+    let mut rh = init_rh;
     let initial = MpvState {
-        ready: true,
-        api_version: api_version.clone(),
-        dll_path: api.dll_path.display().to_string(),
+        api_version,
+        mpv_configuration,
+        is_lgpl,
         dll_size_mib,
         volume: 70.0,
+        render_w: rw,
+        render_h: rh,
         ..Default::default()
     };
     let _ = init_tx.send(Ok(initial));
 
-    // Pre-allocate reusable RGBA pixel buffer (stride = rw * 4, always multiple of 64 bytes).
-    let stride: usize = (rw as usize) * 4;
-    let buf_bytes: usize = stride * (rh as usize);
-    let mut pixel_buf = vec![0u8; buf_bytes];
+    let mut stride: usize = (rw as usize) * 4;
+    let mut pixel_buf = vec![0u8; stride * (rh as usize)];
     let sw_fmt = CString::new("rgb0").expect("cstr");
 
     let mut frame_seq: u64 = 0;
@@ -631,12 +642,15 @@ fn run_mpv_thread(
     let mut fps_window_frames: u32 = 0;
     let mut current_fps: f32 = 0.0;
     let mut ema_render_ms: f32 = 0.0;
-    let mut last_state_poll = Instant::now();
+    let mut last_state_poll = Instant::now() - Duration::from_secs(1);
+    let mut force_redraw = false;
 
     while !shutdown_flag.load(Ordering::Relaxed) {
         // 1. Drain commands
         let mut should_exit = false;
+        let mut state_dirty = false;
         while let Ok(cmd) = cmd_rx.try_recv() {
+            state_dirty = true;
             match cmd {
                 MpvCmd::Load(path) => {
                     let s = path.to_string_lossy().into_owned();
@@ -655,15 +669,14 @@ fn run_mpv_thread(
                     let paused = api.get_flag(handle, "pause").unwrap_or(false);
                     let _ = api.set_flag(handle, "pause", !paused);
                 }
-                MpvCmd::SetPause(p) => {
-                    let _ = api.set_flag(handle, "pause", p);
-                }
                 MpvCmd::Stop => {
                     let _ = api.run_cmd(handle, &["stop"]);
+                    current_fps = 0.0;
                 }
                 MpvCmd::Seek(sec) => {
                     let val = format!("{:.3}", sec.max(0.0));
                     let _ = api.run_cmd(handle, &["seek", &val, "absolute"]);
+                    force_redraw = true;
                 }
                 MpvCmd::SetVolume(vol) => {
                     let _ = api.set_double(handle, "volume", vol.clamp(0.0, 150.0));
@@ -671,6 +684,16 @@ fn run_mpv_thread(
                 MpvCmd::ToggleMute => {
                     let muted = api.get_flag(handle, "mute").unwrap_or(false);
                     let _ = api.set_flag(handle, "mute", !muted);
+                }
+                MpvCmd::Resize(new_w, new_h) => {
+                    let (nw, nh) = align_render_size(new_w, new_h);
+                    if nw != rw || nh != rh {
+                        rw = nw;
+                        rh = nh;
+                        stride = (rw as usize) * 4;
+                        pixel_buf.resize(stride * (rh as usize), 0);
+                        force_redraw = true;
+                    }
                 }
                 MpvCmd::Shutdown => {
                     should_exit = true;
@@ -688,11 +711,17 @@ fn run_mpv_thread(
             if ev.is_null() || unsafe { (*ev).event_id } == MPV_EVENT_NONE {
                 break;
             }
+            state_dirty = true;
         }
 
-        // 3. Render video frame if libmpv signaled an update
+        // 3. Render video frame if libmpv signaled an update (or viewport resized while paused)
         let flags = unsafe { (api.render_context_update)(rctx) };
-        if (flags & MPV_RENDER_UPDATE_FRAME) != 0 {
+        let idle_now = api.get_flag(handle, "idle-active").unwrap_or(true);
+        let paused_now = api.get_flag(handle, "pause").unwrap_or(true);
+        let active_playback = !idle_now && !paused_now;
+
+        if !idle_now && ((flags & MPV_RENDER_UPDATE_FRAME) != 0 || force_redraw) {
+            force_redraw = false;
             let t0 = Instant::now();
             let mut sw_size: [c_int; 2] = [rw as c_int, rh as c_int];
             let mut sw_stride: usize = stride;
@@ -728,7 +757,6 @@ fn run_mpv_thread(
             let rc = unsafe { (api.render_context_render)(rctx, render_params.as_mut_ptr()) };
             if rc >= 0 {
                 unsafe { (api.render_context_report_swap)(rctx) };
-                // "rgb0" leaves alpha byte unspecified; set alpha = 255 for Slint Rgba8Pixel.
                 for px in pixel_buf.chunks_exact_mut(4) {
                     px[3] = 255;
                 }
@@ -752,24 +780,22 @@ fn run_mpv_thread(
                         width: rw,
                         height: rh,
                         rgba: pixel_buf.clone(),
-                        frame_seq,
-                        render_ms: ema_render_ms,
                     });
                 }
                 if let Ok(mut g) = state.lock() {
                     g.fps = current_fps;
                     g.avg_render_ms = ema_render_ms;
                     g.rendered_frames = frame_seq;
+                    g.render_w = rw;
+                    g.render_h = rh;
                 }
                 on_notify();
             }
         }
 
-        // 4. Refresh playback properties every ~120ms
-        if last_state_poll.elapsed() >= Duration::from_millis(120) {
+        // 4. Refresh playback metadata ONLY while actively playing or right after a command/event
+        if state_dirty || (active_playback && last_state_poll.elapsed() >= Duration::from_millis(125)) {
             last_state_poll = Instant::now();
-            let paused = api.get_flag(handle, "pause").unwrap_or(true);
-            let idle = api.get_flag(handle, "idle-active").unwrap_or(true);
             let muted = api.get_flag(handle, "mute").unwrap_or(false);
             let pos = api.get_double(handle, "time-pos").unwrap_or(0.0);
             let dur = api.get_double(handle, "duration").unwrap_or(0.0);
@@ -781,13 +807,15 @@ fn run_mpv_thread(
                 .unwrap_or_else(|| "no".into());
 
             if let Ok(mut g) = state.lock() {
-                g.playing = !paused && !idle;
+                g.playing = active_playback;
                 g.muted = muted;
                 g.time_pos = pos;
                 g.duration = dur;
                 g.volume = vol;
                 g.video_w = vw;
                 g.video_h = vh;
+                g.render_w = rw;
+                g.render_h = rh;
                 g.hwdec = hwdec;
                 g.fps = current_fps;
                 g.avg_render_ms = ema_render_ms;
@@ -796,8 +824,13 @@ fn run_mpv_thread(
             on_notify();
         }
 
-        // Wait up to 16ms for next libmpv render callback or UI command
-        signal.wait_timeout(Duration::from_millis(16));
+        // Zero idle polling: park cleanly when paused/idle; short wait only during active playback.
+        let wait_dur = if active_playback {
+            Duration::from_millis(16)
+        } else {
+            Duration::from_secs(60)
+        };
+        signal.wait_timeout(wait_dur);
     }
 
     // Strict teardown order required by libmpv render.h
@@ -823,54 +856,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mpv_loads_dll_and_renders_real_frames() {
+    fn mpv_loads_lgpl_dll_verifies_no_gpl_and_renders_1080p() {
         let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test-assets/sample_av.mp4");
-        if !sample.exists() {
-            return;
-        }
+        assert!(
+            sample.exists(),
+            "missing required video test asset: {}",
+            sample.display()
+        );
+
         let player =
-            EmbeddedMpvPlayer::start(960, 540, Arc::new(|| {})).expect("start libmpv player");
-        player.set_volume(0.0); // silent during unit test
+            EmbeddedMpvPlayer::start(960, 540, Arc::new(|| {})).expect("start LGPL libmpv");
+        let init = player.snapshot_state();
+        assert!(
+            init.is_lgpl,
+            "REFUSED: loaded libmpv-2.dll is NOT LGPL! mpv-configuration={}",
+            init.mpv_configuration
+        );
+
+        player.set_volume(0.0);
+        player.set_render_size(1920, 1080);
         player.load_file(sample);
 
-        let deadline = Instant::now() + Duration::from_secs(6);
-        let mut got_non_black = false;
-        let mut last_frame_ms = 0.0f32;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut got_1080p_non_black = false;
         while Instant::now() < deadline {
             if let Some(frame) = player.take_latest_frame() {
-                assert_eq!(frame.width, 960);
-                assert_eq!(frame.height, 540);
-                assert_eq!(frame.rgba.len(), 960 * 540 * 4);
-                // Check at least some pixels have non-zero RGB and alpha == 255
-                let non_zero_rgb = frame
-                    .rgba
-                    .chunks_exact(4)
-                    .any(|p| p[0] > 8 || p[1] > 8 || p[2] > 8);
-                assert_eq!(frame.rgba[3], 255);
-                last_frame_ms = frame.render_ms;
-                if non_zero_rgb && frame.frame_seq >= 5 {
-                    got_non_black = true;
-                    break;
+                if frame.width == 1920 && frame.height == 1080 {
+                    assert_eq!(frame.rgba.len(), 1920 * 1080 * 4);
+                    let non_zero = frame
+                        .rgba
+                        .chunks_exact(4)
+                        .any(|p| p[0] > 8 || p[1] > 8 || p[2] > 8);
+                    assert_eq!(frame.rgba[3], 255);
+                    if non_zero && player.snapshot_state().rendered_frames >= 10 {
+                        got_1080p_non_black = true;
+                        break;
+                    }
                 }
             }
-            std::thread::sleep(Duration::from_millis(25));
+            std::thread::sleep(Duration::from_millis(20));
         }
 
         let st = player.snapshot_state();
         eprintln!(
-            "LIBMPV_TEST_OK: api={} dll_mib={:.1} video={}x{} dur={:.1}s frames={} render_ms={:.2} hwdec={}",
+            "LGPL_LIBMPV_1080P_OK: api={} lgpl={} dll_mib={:.2} video={}x{} render={}x{} dur={:.1}s frames={} render_ms={:.2} hwdec={}",
             st.api_version,
+            st.is_lgpl,
             st.dll_size_mib,
             st.video_w,
             st.video_h,
+            st.render_w,
+            st.render_h,
             st.duration,
             st.rendered_frames,
-            last_frame_ms,
+            st.avg_render_ms,
             st.hwdec
         );
-        assert!(st.ready);
-        assert!(got_non_black, "expected real non-black rendered video frames from libmpv");
-        assert!(st.duration > 10.0, "expected valid media duration, got {}", st.duration);
+        assert!(got_1080p_non_black, "expected real non-black 1080p frames from LGPL libmpv");
+        assert!(st.duration > 10.0, "expected valid duration, got {}", st.duration);
+
+        // Verify clean stop and Drop teardown
+        player.stop();
         drop(player);
     }
 }
