@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="FogVPS">
+  <rect width="64" height="64" rx="16" fill="#0d1413"/>
+  <path d="M10 42 L24 22 L34 34 L43 24 L54 42" fill="none" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M12 48 Q24 44 36 48 T54 47" fill="none" stroke="#99f6e4" stroke-width="2.2" stroke-linecap="round" opacity="0.85"/>
+</svg>
