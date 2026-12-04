@@ -80,7 +80,7 @@ export component HomeView inherits ScrollView {
         // Centered max-width 1020px container (.hm-stage)
         HorizontalLayout {
             alignment: center;
-            VerticalLayout {
+            stage := VerticalLayout {
                 width: min(1020px, root.width - 56px);
                 spacing: 20px;
 
@@ -99,7 +99,7 @@ export component HomeView inherits ScrollView {
                             color: FogTheme.text;
                         }
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: 6px;
                             alignment: start;
                             VerticalLayout {
                                 alignment: center;
@@ -117,19 +117,12 @@ export component HomeView inherits ScrollView {
                                 color: FogTheme.text-sec;
                                 vertical-alignment: center;
                             }
-                            Text { text: "·"; font-size: 12.5px; color: FogTheme.text-muted; vertical-alignment: center; }
                             Text {
-                                text: "默认存储库：\{default-target-name}";
+                                text: "·  默认存储库：\{default-target-name}  ·  \{backup-status-text}";
                                 font-size: 12.5px;
                                 color: FogTheme.text-muted;
                                 vertical-alignment: center;
-                            }
-                            Text { text: "·"; font-size: 12.5px; color: FogTheme.text-muted; vertical-alignment: center; }
-                            Text {
-                                text: root.backup-status-text;
-                                font-size: 12.5px;
-                                color: FogTheme.text-muted;
-                                vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
@@ -213,6 +206,8 @@ export component HomeView inherits ScrollView {
                             background: FogTheme.bg-panel;
                             clip: true;
                             Rectangle {
+                                x: 0px;
+                                y: 0px;
                                 width: parent.width * max(0.03, min(1.0, active-lead-pct / 100.0));
                                 height: 100%;
                                 border-radius: 2px;
@@ -222,13 +217,13 @@ export component HomeView inherits ScrollView {
                     }
                 }
 
-                // 3. Top Asymmetric Bento: Storage Overview (1.32fr) + 2x2 Quick Dock (1fr)
+                // 3. Top Asymmetric Bento: Storage Overview (56.5%) + 2x2 Quick Dock (43.5%)
                 HorizontalLayout {
                     spacing: 14px;
 
                     // Left: Storage & Throughput Card (.hm-storage-card)
                     Rectangle {
-                        horizontal-stretch: 132;
+                        width: (stage.width - 14px) * 0.565;
                         border-radius: 16px;
                         background: FogTheme.bg-card;
                         border-width: 1px;
@@ -239,12 +234,13 @@ export component HomeView inherits ScrollView {
                             spacing: 14px;
 
                             HorizontalLayout {
-                                alignment: space-between;
                                 Text {
                                     text: "存储与传输概览";
                                     font-size: 12.5px;
                                     font-weight: 600;
                                     color: FogTheme.text-sec;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
                                 }
                                 TouchArea {
                                     mouse-cursor: pointer;
@@ -257,44 +253,45 @@ export component HomeView inherits ScrollView {
                                         font-weight: 500;
                                         color: parent.has-hover ? FogTheme.accent : FogTheme.text-muted;
                                         horizontal-alignment: right;
+                                        vertical-alignment: center;
                                     }
                                 }
                             }
 
                             HorizontalLayout {
-                                alignment: space-between;
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    alignment: start;
-                                    Text {
-                                        text: root.storage-free-big;
-                                        font-size: 28px;
-                                        font-weight: 700;
-                                        color: FogTheme.text;
-                                    }
-                                    Text {
-                                        text: "可用空间";
-                                        font-size: 12.5px;
-                                        color: FogTheme.text-muted;
-                                        vertical-alignment: bottom;
-                                    }
+                                height: 32px;
+                                spacing: 8px;
+
+                                Text {
+                                    text: root.storage-free-big;
+                                    font-size: 28px;
+                                    font-weight: 700;
+                                    color: FogTheme.text;
+                                    vertical-alignment: bottom;
+                                    horizontal-stretch: 0;
                                 }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    alignment: end;
-                                    Text {
-                                        text: root.storage-ratio-text;
-                                        font-size: 12px;
-                                        color: FogTheme.text-muted;
-                                        vertical-alignment: bottom;
-                                    }
-                                    Text {
-                                        text: "\{storage-used-pct}%";
-                                        font-size: 12px;
-                                        font-weight: 600;
-                                        color: FogTheme.text-sec;
-                                        vertical-alignment: bottom;
-                                    }
+                                Text {
+                                    text: "可用空间";
+                                    font-size: 12.5px;
+                                    color: FogTheme.text-muted;
+                                    vertical-alignment: bottom;
+                                    horizontal-stretch: 0;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: root.storage-ratio-text;
+                                    font-size: 12px;
+                                    color: FogTheme.text-muted;
+                                    vertical-alignment: bottom;
+                                    horizontal-stretch: 0;
+                                }
+                                Text {
+                                    text: "\{storage-used-pct}%";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: FogTheme.text-sec;
+                                    vertical-alignment: bottom;
+                                    horizontal-stretch: 0;
                                 }
                             }
 
@@ -371,9 +368,9 @@ export component HomeView inherits ScrollView {
                         }
                     }
 
-                    // Right: Minimalist Monoline 2x2 Quick Dock (.hm-quick-dock)
+                    // Right: Minimalist Monoline 2x2 Quick Dock (.hm-quick-dock, 43.5%)
                     VerticalLayout {
-                        horizontal-stretch: 100;
+                        width: (stage.width - 14px) * 0.435;
                         spacing: 10px;
 
                         HorizontalLayout {
@@ -382,14 +379,14 @@ export component HomeView inherits ScrollView {
 
                             // Tile 1: 上传文件
                             Rectangle {
-                                horizontal-stretch: 1;
+                                width: ((stage.width - 14px) * 0.435 - 10px) * 0.5;
                                 border-radius: 16px;
                                 background: d1.has-hover ? FogTheme.bg-card-hover : FogTheme.bg-card;
                                 border-width: 1px;
                                 border-color: d1.has-hover ? FogTheme.border-strong : FogTheme.border;
                                 d1 := TouchArea { mouse-cursor: pointer; clicked => { root.quick-upload(); } }
                                 VerticalLayout {
-                                    padding: 15px;
+                                    padding: 14px;
                                     alignment: space-between;
                                     spacing: 12px;
                                     Rectangle {
@@ -413,14 +410,14 @@ export component HomeView inherits ScrollView {
 
                             // Tile 2: 我的云盘
                             Rectangle {
-                                horizontal-stretch: 1;
+                                width: ((stage.width - 14px) * 0.435 - 10px) * 0.5;
                                 border-radius: 16px;
                                 background: d2.has-hover ? FogTheme.bg-card-hover : FogTheme.bg-card;
                                 border-width: 1px;
                                 border-color: d2.has-hover ? FogTheme.border-strong : FogTheme.border;
                                 d2 := TouchArea { mouse-cursor: pointer; clicked => { root.navigate-tab("drive"); } }
                                 VerticalLayout {
-                                    padding: 15px;
+                                    padding: 14px;
                                     alignment: space-between;
                                     spacing: 12px;
                                     Rectangle {
@@ -449,14 +446,14 @@ export component HomeView inherits ScrollView {
 
                             // Tile 3: 传输队列
                             Rectangle {
-                                horizontal-stretch: 1;
+                                width: ((stage.width - 14px) * 0.435 - 10px) * 0.5;
                                 border-radius: 16px;
                                 background: d3.has-hover ? FogTheme.bg-card-hover : FogTheme.bg-card;
                                 border-width: 1px;
                                 border-color: d3.has-hover ? FogTheme.border-strong : FogTheme.border;
                                 d3 := TouchArea { mouse-cursor: pointer; clicked => { root.navigate-tab("transfers"); } }
                                 VerticalLayout {
-                                    padding: 15px;
+                                    padding: 14px;
                                     alignment: space-between;
                                     spacing: 12px;
                                     Rectangle {
@@ -485,14 +482,14 @@ export component HomeView inherits ScrollView {
 
                             // Tile 4: 设备互联
                             Rectangle {
-                                horizontal-stretch: 1;
+                                width: ((stage.width - 14px) * 0.435 - 10px) * 0.5;
                                 border-radius: 16px;
                                 background: d4.has-hover ? FogTheme.bg-card-hover : FogTheme.bg-card;
                                 border-width: 1px;
                                 border-color: d4.has-hover ? FogTheme.border-strong : FogTheme.border;
                                 d4 := TouchArea { mouse-cursor: pointer; clicked => { root.navigate-tab("devices"); } }
                                 VerticalLayout {
-                                    padding: 15px;
+                                    padding: 14px;
                                     alignment: space-between;
                                     spacing: 12px;
                                     Rectangle {
@@ -522,13 +519,13 @@ export component HomeView inherits ScrollView {
                     }
                 }
 
-                // 4. Bottom Bento: Recent Files (1.32fr) + Folders & Devices (1fr)
+                // 4. Bottom Bento: Recent Files (56.5%) + Folders & Devices (43.5%)
                 HorizontalLayout {
                     spacing: 14px;
 
                     // Left: Recent Files Card (.hm-list-card)
                     Rectangle {
-                        horizontal-stretch: 132;
+                        width: (stage.width - 14px) * 0.565;
                         border-radius: 16px;
                         background: FogTheme.bg-card;
                         border-width: 1px;
@@ -648,9 +645,9 @@ export component HomeView inherits ScrollView {
                         }
                     }
 
-                    // Right Stack: Folders + Online Devices (.hm-side-stack)
+                    // Right Stack: Folders + Online Devices (.hm-side-stack, 43.5%)
                     VerticalLayout {
-                        horizontal-stretch: 100;
+                        width: (stage.width - 14px) * 0.435;
                         spacing: 14px;
 
                         if top-folders.length > 0: Rectangle {
@@ -751,7 +748,7 @@ export component HomeView inherits ScrollView {
                                     }
                                 }
 
-                                for dev in devices: VerticalLayout {
+                                for dev[didx] in devices: VerticalLayout {
                                     spacing: 0px;
                                     HorizontalLayout {
                                         padding-top: 8px;
@@ -841,7 +838,7 @@ export component HomeView inherits ScrollView {
                                             }
                                         }
                                     }
-                                    Rectangle { height: 1px; background: FogTheme.border; }
+                                    if didx + 1 < devices.length: Rectangle { height: 1px; background: FogTheme.border; }
                                 }
                             }
                         }

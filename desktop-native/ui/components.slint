@@ -27,10 +27,10 @@ export component SidebarNavItem inherits Rectangle {
         padding-left: 10px;
         padding-right: 10px;
         spacing: 10px;
-        alignment: start;
 
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
             Image {
                 source: root.icon;
                 width: 17px;
@@ -51,6 +51,7 @@ export component SidebarNavItem inherits Rectangle {
 
         if badge-count > 0: VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
             Rectangle {
                 min-width: 18px;
                 height: 18px;
@@ -75,6 +76,7 @@ export component SidebarNavItem inherits Rectangle {
             font-size: 11px;
             color: FogTheme.text-muted;
             vertical-alignment: center;
+            horizontal-stretch: 0;
         }
     }
 

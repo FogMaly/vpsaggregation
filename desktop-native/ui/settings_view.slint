@@ -244,10 +244,12 @@ export component SettingsView inherits ScrollView {
                                         border-radius: 7px;
                                         background: th.bg;
                                         border-width: 1px;
-                                        border-color: #ffffff1a;
+                                        border-color: th.idx == 3 ? #cbd5e1 : #ffffff1a;
                                         Rectangle {
                                             x: 7px; y: 8px; width: 44px; height: 20px; border-radius: 4px;
                                             background: th.card;
+                                            border-width: th.idx == 3 ? 1px : 0px;
+                                            border-color: #d8e1ec;
                                         }
                                         Rectangle {
                                             x: parent.width - 18px; y: 12px; width: 10px; height: 10px; border-radius: 5px;
@@ -284,7 +286,7 @@ export component SettingsView inherits ScrollView {
                                 spacing: 2px;
                                 Text { text: "后台服务诊断与关于"; font-size: 13.5px; font-weight: 600; color: FogTheme.text; }
                                 Text {
-                                    text: "FogNAS Native v\{daemon-version} (Rust + Slint · 零 WebView2 · 纯 LGPL 媒体栈)";
+                                    text: "FogNAS Native v0.3.0 · 内核 fognasd v\{daemon-version} · 零 WebView2 · 纯 LGPL 媒体栈";
                                     font-size: 11.5px;
                                     color: FogTheme.text-muted;
                                 }

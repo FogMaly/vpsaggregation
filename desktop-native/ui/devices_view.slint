@@ -133,7 +133,7 @@ export component DevicesView inherits ScrollView {
                     border-radius: 16px;
                     background: FogTheme.bg-card;
                     border-width: 1px;
-                    border-color: dev.is-default ? FogTheme.accent : FogTheme.border;
+                    border-color: dev.is-default ? #2589ff66 : FogTheme.border;
 
                     VerticalLayout {
                         padding: 18px;
@@ -226,6 +226,8 @@ export component DevicesView inherits ScrollView {
                                 background: FogTheme.bg-panel;
                                 clip: true;
                                 Rectangle {
+                                    x: 0px;
+                                    y: 0px;
                                     width: parent.width * clamp(dev.storage-used-pct / 100.0, 0.0, 1.0);
                                     height: 100%; border-radius: 3px;
                                     background: FogTheme.accent;

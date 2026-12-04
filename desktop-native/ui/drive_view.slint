@@ -143,11 +143,13 @@ export component DriveView inherits Rectangle {
                     }
                 }
 
-                // Default NAS Capacity Pill (.dv-capacity-pill)
+                // Default NAS Capacity Pill (.dv-capacity-pill) — hug content tightly!
                 VerticalLayout {
                     alignment: center;
+                    horizontal-stretch: 0;
                     Rectangle {
                         height: 32px;
+                        horizontal-stretch: 0;
                         border-radius: 16px;
                         background: cap-ta.has-hover ? FogTheme.bg-card-hover : FogTheme.bg-card;
                         border-width: 1px;
@@ -164,6 +166,7 @@ export component DriveView inherits Rectangle {
                             spacing: 8px;
                             VerticalLayout {
                                 alignment: center;
+                                horizontal-stretch: 0;
                                 Rectangle {
                                     width: 7px; height: 7px; border-radius: 3.5px;
                                     background: default-target-online ? FogTheme.st-ok : FogTheme.st-idle;
@@ -175,20 +178,25 @@ export component DriveView inherits Rectangle {
                                 font-weight: 600;
                                 color: FogTheme.text;
                                 vertical-alignment: center;
+                                horizontal-stretch: 0;
                             }
                             if cap-compact-text != "": Text {
                                 text: root.cap-compact-text;
                                 font-size: 11.5px;
                                 color: FogTheme.text-sec;
                                 vertical-alignment: center;
+                                horizontal-stretch: 0;
                             }
                             if cap-compact-text != "": VerticalLayout {
                                 alignment: center;
+                                horizontal-stretch: 0;
                                 Rectangle {
                                     width: 48px; height: 5px; border-radius: 2.5px;
                                     background: FogTheme.border-strong;
                                     clip: true;
                                     Rectangle {
+                                        x: 0px;
+                                        y: 0px;
                                         width: parent.width * clamp(cap-used-pct / 100.0, 0.0, 1.0);
                                         height: 100%;
                                         border-radius: 2.5px;
