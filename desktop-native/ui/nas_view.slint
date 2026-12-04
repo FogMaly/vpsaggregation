@@ -1,0 +1,340 @@
+import { ListView, LineEdit } from "std-widgets.slint";
+import { FogTheme } from "theme.slint";
+import { FogButton, FogIconBtn, FogBadge, FogProgressBar } from "components.slint";
+
+export struct NasCrumb {
+    label: string,
+    target: string,
+}
+
+export struct NasEntryRow {
+    name: string,
+    path: string,
+    kind: string,         // "volume" | "dir" | "file"
+    glyph: string,
+    size-text: string,
+    modified-text: string,
+    has-capacity: bool,
+    used-pct: float,
+    capacity-text: string,
+}
+
+export component NasView inherits VerticalLayout {
+    in property <string> current-path: "";
+    in property <string> parent-path: "";
+    in property <bool> can-go-up: false;
+    in property <bool> loading: false;
+    in property <string> error-text: "";
+    in property <string> count-text: "";
+    in property <string> upload-target-label: "NAS 默认目录";
+    in-out property <string> search-query: "";
+    in property <[NasCrumb]> crumbs;
+    in property <[NasEntryRow]> entries;
+
+    callback navigate(string);
+    callback go-up();
+    callback refresh();
+    callback filter-changed(string);
+    callback upload-files();
+    callback upload-folder();
+    callback preview-local-media();
+
+    padding: 18px;
+    spacing: 12px;
+
+    // Top Navigation & Upload Action Bar
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 6px;
+            horizontal-stretch: 1;
+
+            FogIconBtn {
+                glyph: "←";
+                enabled: root.can-go-up && !root.loading;
+                clicked => { root.go-up(); }
+            }
+
+            FogIconBtn {
+                glyph: "↻";
+                enabled: !root.loading;
+                clicked => { root.refresh(); }
+            }
+
+            // Clickable Breadcrumb Bar
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 32px;
+                border-radius: 7px;
+                background: FogTheme.bg-input;
+                border-width: 1px;
+                border-color: FogTheme.border;
+                clip: true;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 4px;
+                    alignment: start;
+
+                    for c[idx] in root.crumbs : HorizontalLayout {
+                        spacing: 4px;
+                        if idx > 0 : Text {
+                            text: "/";
+                            font-size: 12px;
+                            color: FogTheme.text-muted;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 5px;
+                            background: c-ta.has-hover ? #ffffff14 : transparent;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                Text {
+                                    text: c.label;
+                                    font-size: 12px;
+                                    font-weight: idx == root.crumbs.length - 1 ? 600 : 400;
+                                    color: idx == root.crumbs.length - 1 ? FogTheme.text : FogTheme.text-sec;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            c-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                enabled: !root.loading;
+                                clicked => { root.navigate(c.target); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            LineEdit {
+                width: 190px;
+                height: 32px;
+                text <=> root.search-query;
+                placeholder-text: "筛选当前目录...";
+                edited(val) => { root.filter-changed(val); }
+            }
+
+            FogButton {
+                label: "上传文件";
+                primary: true;
+                enabled: !root.loading;
+                clicked => { root.upload-files(); }
+            }
+
+            FogButton {
+                label: "上传文件夹";
+                accent-style: true;
+                enabled: !root.loading;
+                clicked => { root.upload-folder(); }
+            }
+
+            FogButton {
+                label: "媒体预览";
+                clicked => { root.preview-local-media(); }
+            }
+        }
+    }
+
+    // Sub-header status bar
+    HorizontalLayout {
+        alignment: space-between;
+        Text {
+            text: root.loading ? "正在读取 NAS 目录..." : root.count-text;
+            font-size: 12px;
+            color: FogTheme.text-sec;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "直接拖入文件或整个文件夹到窗口任意位置 → 自动上传至 " + root.upload-target-label;
+            font-size: 11px;
+            color: FogTheme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+
+    // Error Banner
+    if root.error-text != "" : Rectangle {
+        height: 40px;
+        border-radius: 8px;
+        background: FogTheme.err-soft;
+        border-width: 1px;
+        border-color: #ef444466;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            alignment: space-between;
+            Text {
+                text: root.error-text;
+                font-size: 12px;
+                color: FogTheme.err;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            FogButton {
+                y: (parent.height - self.height) / 2;
+                btn-height: 26px;
+                label: "重试";
+                clicked => { root.refresh(); }
+            }
+        }
+    }
+
+    // Table Header
+    Rectangle {
+        height: 32px;
+        border-radius: 7px;
+        background: FogTheme.bg-bar;
+        border-width: 1px;
+        border-color: FogTheme.border;
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 12px;
+            Text { text: "名称"; horizontal-stretch: 4; font-size: 11px; color: FogTheme.text-muted; vertical-alignment: center; }
+            Text { text: "大小 / 可用空间"; width: 150px; font-size: 11px; color: FogTheme.text-muted; vertical-alignment: center; }
+            Text { text: "修改时间 / 容量"; width: 210px; font-size: 11px; color: FogTheme.text-muted; vertical-alignment: center; }
+        }
+    }
+
+    // Virtualized NAS File/Folder/Volume List
+    Rectangle {
+        vertical-stretch: 1;
+        border-radius: 9px;
+        background: FogTheme.bg-card;
+        border-width: 1px;
+        border-color: FogTheme.border;
+        clip: true;
+
+        if !root.loading && root.error-text == "" && root.entries.length == 0 : VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            Text {
+                text: root.search-query != "" ? "当前目录没有匹配筛选条件的项目" : "这个文件夹是空的";
+                font-size: 14px;
+                font-weight: 600;
+                color: FogTheme.text-sec;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "可以直接从 Windows 资源管理器把文件或文件夹拖进来上传";
+                font-size: 12px;
+                color: FogTheme.text-muted;
+                horizontal-alignment: center;
+            }
+        }
+
+        if root.entries.length > 0 : ListView {
+            width: 100%;
+            height: 100%;
+
+            for entry in root.entries : Rectangle {
+                height: entry.kind == "volume" ? 56px : 40px;
+                background: row-ta.has-hover ? FogTheme.bg-card-hover : transparent;
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 12px;
+
+                    // Name + Type badge
+                    HorizontalLayout {
+                        horizontal-stretch: 4;
+                        spacing: 10px;
+
+                        Rectangle {
+                            width: 26px;
+                            height: 22px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 5px;
+                            background: entry.kind == "volume" ? FogTheme.accent-soft
+                                : entry.kind == "dir" ? FogTheme.warn-soft
+                                : #ffffff10;
+                            Text {
+                                text: entry.glyph;
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: entry.kind == "volume" ? FogTheme.accent
+                                    : entry.kind == "dir" ? FogTheme.warn
+                                    : FogTheme.text-sec;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: entry.name;
+                            font-size: 13px;
+                            font-weight: entry.kind == "file" ? 400 : 600;
+                            color: FogTheme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    // Size / Available
+                    Text {
+                        width: 150px;
+                        text: entry.size-text;
+                        font-size: 12px;
+                        color: FogTheme.text-sec;
+                        vertical-alignment: center;
+                    }
+
+                    // Modified time OR Volume capacity bar
+                    Rectangle {
+                        width: 210px;
+                        if entry.has-capacity : VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            FogProgressBar {
+                                progress: entry.used-pct;
+                                fill-color: entry.used-pct > 85.0 ? FogTheme.err : (entry.used-pct > 70.0 ? FogTheme.warn : FogTheme.accent);
+                            }
+                            Text {
+                                text: entry.capacity-text;
+                                font-size: 10px;
+                                color: FogTheme.text-muted;
+                            }
+                        }
+                        if !entry.has-capacity : Text {
+                            text: entry.modified-text;
+                            font-size: 11px;
+                            color: FogTheme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Subtle row divider
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: 100%;
+                    height: 1px;
+                    background: #ffffff08;
+                }
+
+                row-ta := TouchArea {
+                    mouse-cursor: entry.kind != "file" ? pointer : default;
+                    clicked => {
+                        if (entry.kind != "file") {
+                            root.navigate(entry.path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

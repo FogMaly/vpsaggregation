@@ -62,6 +62,7 @@ desktop-tauri/src-tauri/target/
 desktop-tauri/src-tauri/gen/
 desktop-tauri/release/
 desktop-native/target/
+desktop-native/release/
 desktop-native/vendor/
 desktop-native/test-assets/
 *.exe

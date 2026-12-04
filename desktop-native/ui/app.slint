@@ -1,0 +1,735 @@
+import { LineEdit, CheckBox } from "std-widgets.slint";
+import { FogTheme } from "theme.slint";
+import { FogButton, FogBadge, RailNavItem, TitleBarBtn } from "components.slint";
+import { NasView, NasCrumb, NasEntryRow } from "nas_view.slint";
+import { TransfersView, ActiveTransferItem, HistoryTransferItem } from "transfers_view.slint";
+import { MediaPreviewModal } from "preview_modal.slint";
+
+export { FogTheme, NasCrumb, NasEntryRow, ActiveTransferItem, HistoryTransferItem }
+
+export component AppWindow inherits Window {
+    title: "FogNAS";
+    no-frame: true;
+    default-font-family: "Microsoft YaHei UI";
+    background: FogTheme.bg-app;
+    preferred-width: 1220px;
+    preferred-height: 780px;
+    min-width: 920px;
+    min-height: 600px;
+
+    // Navigation & Chrome
+    in-out property <string> active-tab: "nas";   // "nas" | "transfers" | "drive" | "settings"
+    in-out property <bool> is-maximized: false;
+    in-out property <bool> about-open: false;
+
+    // Runtime & Connection Header
+    in property <bool> configured: false;
+    in property <string> device-name: "FogNAS Native";
+    in property <string> node-id: "";
+    in property <string> control-url: "";
+    in property <string> default-target-label: "SA6400 NAS";
+    in property <string> daemon-port-text: "";
+    in property <string> connection-status-text: "连接中...";
+    in property <bool> connection-ok: false;
+
+    // Global Toast Notification
+    in property <bool> toast-visible: false;
+    in property <string> toast-level: "info";     // "ok" | "info" | "err"
+    in property <string> toast-text: "";
+
+    // Native OS Drag-and-Drop Overlay
+    in property <bool> is-drag-hovering: false;
+    in property <string> hover-hint: "";
+
+    // NAS View State
+    in property <string> nas-current-path: "";
+    in property <string> nas-parent-path: "";
+    in property <bool> nas-can-go-up: false;
+    in property <bool> nas-loading: false;
+    in property <string> nas-error: "";
+    in property <string> nas-count-text: "";
+    in property <string> nas-upload-target-label: "NAS 默认目录";
+    in-out property <string> nas-search-query: "";
+    in property <[NasCrumb]> nas-crumbs;
+    in property <[NasEntryRow]> nas-entries;
+
+    // Transfers View State
+    in property <int> active-transfer-count: 0;
+    in property <string> aggregate-speed-text: "0.0 Mbps";
+    in property <int> completed-transfer-count: 0;
+    in property <bool> daemon-paused: false;
+    in property <string> daemon-status-text: "就绪";
+    in property <[ActiveTransferItem]> active-transfers;
+    in property <[HistoryTransferItem]> history-transfers;
+
+    // Settings State
+    in-out property <string> setting-output-dir: "";
+    in-out property <bool> setting-micro-bundles: true;
+    in-out property <bool> setting-minimize-to-tray: true;
+    in property <string> crash-log-path: "";
+
+    // Media Preview Modal State
+    in-out property <bool> preview-open: false;
+    in property <string> preview-mode: "none";
+    in property <string> preview-title: "";
+    in property <string> preview-subtitle: "";
+    in property <string> preview-error: "";
+    in property <image> preview-image;
+    in property <bool> preview-has-image: false;
+    in property <image> preview-video-frame;
+    in property <bool> preview-video-has-frame: false;
+    in property <bool> preview-video-playing: false;
+    in property <bool> preview-video-muted: false;
+    in property <float> preview-video-pos: 0.0;
+    in property <float> preview-video-duration: 0.0;
+    in-out property <float> preview-video-volume: 70.0;
+    in property <string> preview-video-time-text: "00:00 / 00:00";
+    in property <string> preview-video-telemetry: "";
+
+    // Window Chrome Callbacks
+    callback drag-window();
+    callback toggle-maximize();
+    callback minimize-window();
+    callback hide-to-tray();
+    callback close-window();
+    callback start-resize(string);
+
+    // NAS & Upload Callbacks
+    callback nas-navigate(string);
+    callback nas-go-up();
+    callback nas-refresh();
+    callback nas-filter-changed(string);
+    callback upload-files();
+    callback upload-folder();
+
+    // Transfer Queue Callbacks
+    callback cancel-transfer(string);
+    callback toggle-pause();
+    callback poll-now();
+    callback sync-workspace();
+
+    // Settings Callbacks
+    callback pick-output-dir();
+    callback save-settings();
+    callback select-theme(int);
+
+    // Preview Modal Callbacks
+    callback open-local-preview();
+    callback close-preview();
+    callback preview-video-toggle-play();
+    callback preview-video-seek(float);
+    callback preview-video-set-volume(float);
+    callback preview-video-toggle-mute();
+    callback preview-video-viewport-resized(int, int);
+
+    // Outer Frame
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: FogTheme.bg-app;
+        border-width: root.is-maximized ? 0px : 1px;
+        border-color: FogTheme.border-strong;
+
+        VerticalLayout {
+            spacing: 0px;
+
+            // =================================================================
+            // 44px Custom Frameless Win11 Title Bar
+            // =================================================================
+            Rectangle {
+                height: 44px;
+                background: FogTheme.bg-bar;
+
+                TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    moved => {
+                        if (self.pressed && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px)) {
+                            root.drag-window();
+                        }
+                    }
+                    double-clicked => { root.toggle-maximize(); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 6px;
+                            background: FogTheme.accent;
+                            Text {
+                                text: "F";
+                                font-size: 13px;
+                                font-weight: 800;
+                                color: #ffffff;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: "FogNAS";
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: FogTheme.text;
+                            vertical-alignment: center;
+                        }
+
+                        FogBadge {
+                            y: (parent.height - self.height) / 2;
+                            text: root.connection-status-text;
+                            fg: root.connection-ok ? FogTheme.ok : FogTheme.warn;
+                            bg: root.connection-ok ? FogTheme.ok-soft : FogTheme.warn-soft;
+                        }
+
+                        if root.active-transfer-count > 0 : Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            height: 22px;
+                            border-radius: 5px;
+                            background: FogTheme.accent-soft;
+                            border-width: 1px;
+                            border-color: #2589ff55;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text {
+                                    text: "传输中 " + root.active-transfer-count + " · " + root.aggregate-speed-text;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: FogTheme.accent-hover;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.active-tab = "transfers"; }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            height: 26px;
+                            border-radius: 6px;
+                            background: about-ta.has-hover ? FogTheme.bg-card-hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text {
+                                    text: root.default-target-label + " · 关于";
+                                    font-size: 11px;
+                                    color: FogTheme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            about-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.about-open = true; }
+                            }
+                        }
+
+                        TitleBarBtn {
+                            y: (parent.height - self.height) / 2;
+                            glyph: "─";
+                            clicked => { root.minimize-window(); }
+                        }
+                        TitleBarBtn {
+                            y: (parent.height - self.height) / 2;
+                            glyph: root.is-maximized ? "❐" : "□";
+                            clicked => { root.toggle-maximize(); }
+                        }
+                        TitleBarBtn {
+                            y: (parent.height - self.height) / 2;
+                            glyph: "×";
+                            is-close: true;
+                            clicked => { root.close-window(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: 100%;
+                    height: 1px;
+                    background: FogTheme.border;
+                }
+            }
+
+            // =================================================================
+            // Main Body: 64px Slim Rail + Inset Content Workspace
+            // =================================================================
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // Slim Icon Rail
+                Rectangle {
+                    width: 66px;
+                    background: FogTheme.bg-rail;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            RailNavItem {
+                                icon-text: "NAS";
+                                label: "浏览";
+                                active: root.active-tab == "nas";
+                                clicked => { root.active-tab = "nas"; }
+                            }
+                            RailNavItem {
+                                icon-text: "⇅";
+                                label: "传输";
+                                active: root.active-tab == "transfers";
+                                badge-count: root.active-transfer-count;
+                                clicked => { root.active-tab = "transfers"; }
+                            }
+                            RailNavItem {
+                                icon-text: "盘";
+                                label: "网盘";
+                                active: root.active-tab == "drive";
+                                clicked => { root.active-tab = "drive"; }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            RailNavItem {
+                                icon-text: "⚙";
+                                label: "设置";
+                                active: root.active-tab == "settings";
+                                clicked => { root.active-tab = "settings"; }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        x: parent.width - 1px;
+                        width: 1px;
+                        height: 100%;
+                        background: FogTheme.border;
+                    }
+                }
+
+                // Active View Container
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: FogTheme.bg-panel;
+
+                    // VIEW 1: Live NAS Browser + Upload + Drag-Drop
+                    if root.active-tab == "nas" : NasView {
+                        current-path: root.nas-current-path;
+                        parent-path: root.nas-parent-path;
+                        can-go-up: root.nas-can-go-up;
+                        loading: root.nas-loading;
+                        error-text: root.nas-error;
+                        count-text: root.nas-count-text;
+                        upload-target-label: root.nas-upload-target-label;
+                        search-query <=> root.nas-search-query;
+                        crumbs: root.nas-crumbs;
+                        entries: root.nas-entries;
+                        navigate(p) => { root.nas-navigate(p); }
+                        go-up => { root.nas-go-up(); }
+                        refresh => { root.nas-refresh(); }
+                        filter-changed(q) => { root.nas-filter-changed(q); }
+                        upload-files => { root.upload-files(); }
+                        upload-folder => { root.upload-folder(); }
+                        preview-local-media => { root.open-local-preview(); }
+                    }
+
+                    // VIEW 2: Live Transfer Queue
+                    if root.active-tab == "transfers" : TransfersView {
+                        active-count: root.active-transfer-count;
+                        aggregate-speed-text: root.aggregate-speed-text;
+                        completed-count: root.completed-transfer-count;
+                        paused: root.daemon-paused;
+                        daemon-status-text: root.daemon-status-text;
+                        active-items: root.active-transfers;
+                        history-items: root.history-transfers;
+                        cancel-transfer(id) => { root.cancel-transfer(id); }
+                        toggle-pause => { root.toggle-pause(); }
+                        poll-now => { root.poll-now(); }
+                        sync-workspace => { root.sync-workspace(); }
+                        upload-files => { root.upload-files(); }
+                        upload-folder => { root.upload-folder(); }
+                    }
+
+                    // VIEW 3: Drive Placeholder (Phase 2 Scope)
+                    if root.active-tab == "drive" : VerticalLayout {
+                        padding: 36px;
+                        alignment: center;
+                        spacing: 12px;
+                        Text {
+                            text: "网盘视图 · 将在第 2 阶段迁入";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: FogTheme.text;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "第 1 阶段已完整打通 NAS 浏览、文件/文件夹上传、全局原生拖放、传输队列与本机 daemon-endpoint.json 协议。\n第 2 阶段将迁入网盘目录、最近文件、回收站、私密保险箱与全格式原生预览。";
+                            font-size: 13px;
+                            color: FogTheme.text-sec;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            FogButton {
+                                label: "返回 NAS 浏览";
+                                accent-style: true;
+                                clicked => { root.active-tab = "nas"; }
+                            }
+                            FogButton {
+                                label: "试用原生媒体预览 (HEIC / libmpv)";
+                                clicked => { root.open-local-preview(); }
+                            }
+                        }
+                    }
+
+                    // VIEW 4: Settings & Theme & Diagnostics
+                    if root.active-tab == "settings" : VerticalLayout {
+                        padding: 22px;
+                        spacing: 16px;
+                        alignment: start;
+
+                        Text {
+                            text: "设置与连接状态";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: FogTheme.text;
+                        }
+
+                        // Connection info card
+                        Rectangle {
+                            border-radius: 10px;
+                            background: FogTheme.bg-card;
+                            border-width: 1px;
+                            border-color: FogTheme.border;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 8px;
+                                Text { text: "当前绑定与后台引擎（自动复用 %APPDATA%\\FogNAS 配置）"; font-size: 13px; font-weight: 600; color: FogTheme.text; }
+                                Text { text: "控制面地址：" + (root.control-url != "" ? root.control-url : "未绑定"); font-size: 12px; color: FogTheme.text-sec; }
+                                Text { text: "本机节点：" + root.device-name + " (" + root.node-id + ")"; font-size: 12px; color: FogTheme.text-sec; }
+                                Text { text: "默认目标 NAS：" + root.default-target-label; font-size: 12px; color: FogTheme.text-sec; }
+                                Text { text: "本机 HTTP 握手：" + root.daemon-port-text + "（同步脚本可直接提交到本界面）"; font-size: 12px; color: FogTheme.accent; }
+                                Text { text: "崩溃日志路径：" + root.crash-log-path; font-size: 11px; color: FogTheme.text-muted; }
+                            }
+                        }
+
+                        // Theme Switcher
+                        Rectangle {
+                            border-radius: 10px;
+                            background: FogTheme.bg-card;
+                            border-width: 1px;
+                            border-color: FogTheme.border;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 10px;
+                                Text { text: "界面主题"; font-size: 13px; font-weight: 600; color: FogTheme.text; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    FogButton {
+                                        label: "Vibe Matte (默认)";
+                                        accent-style: FogTheme.theme-id == 0;
+                                        clicked => { root.select-theme(0); }
+                                    }
+                                    FogButton {
+                                        label: "Obsidian 深空黑";
+                                        accent-style: FogTheme.theme-id == 1;
+                                        clicked => { root.select-theme(1); }
+                                    }
+                                    FogButton {
+                                        label: "Graphite 石墨灰";
+                                        accent-style: FogTheme.theme-id == 2;
+                                        clicked => { root.select-theme(2); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Core Preferences
+                        Rectangle {
+                            border-radius: 10px;
+                            background: FogTheme.bg-card;
+                            border-width: 1px;
+                            border-color: FogTheme.border;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 12px;
+                                Text { text: "传输与窗口偏好"; font-size: 13px; font-weight: 600; color: FogTheme.text; }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "下载目录："; width: 80px; font-size: 12px; color: FogTheme.text-sec; vertical-alignment: center; }
+                                    LineEdit {
+                                        horizontal-stretch: 1;
+                                        height: 32px;
+                                        text <=> root.setting-output-dir;
+                                    }
+                                    FogButton {
+                                        label: "浏览...";
+                                        clicked => { root.pick-output-dir(); }
+                                    }
+                                }
+
+                                CheckBox {
+                                    text: "启用 FGMB 小文件微包裹加速（≤ 2 MiB 自动打包减少往返）";
+                                    checked <=> root.setting-micro-bundles;
+                                }
+
+                                CheckBox {
+                                    text: "点击关闭按钮时最小化到系统托盘（后台继续传输）";
+                                    checked <=> root.setting-minimize-to-tray;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: start;
+                                    spacing: 10px;
+                                    FogButton {
+                                        label: "保存设置";
+                                        primary: true;
+                                        clicked => { root.save-settings(); }
+                                    }
+                                    FogButton {
+                                        label: "立即隐藏到托盘";
+                                        clicked => { root.hide-to-tray(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Floating Toast Banner (top-right inside workspace)
+                    if root.toast-visible : Rectangle {
+                        x: parent.width - self.width - 18px;
+                        y: 14px;
+                        max-width: 440px;
+                        height: 36px;
+                        border-radius: 8px;
+                        background: root.toast-level == "err" ? #2a1215ee
+                            : root.toast-level == "ok" ? #0e2416ee
+                            : #141c2bee;
+                        border-width: 1px;
+                        border-color: root.toast-level == "err" ? FogTheme.err
+                            : root.toast-level == "ok" ? FogTheme.ok
+                            : FogTheme.accent;
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            Text {
+                                text: root.toast-text;
+                                font-size: 12px;
+                                color: FogTheme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // Global Native OS Drag-and-Drop Overlay
+        // =====================================================================
+        if root.is-drag-hovering : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #081222d8;
+            border-width: 3px;
+            border-color: FogTheme.accent;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                Text {
+                    text: "松开即可上传到 " + root.nas-upload-target-label;
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: #ffffff;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.hover-hint != "" ? root.hover-hint : "支持单文件、多文件及整个文件夹（自动保留目录结构与 SHA-256 校验）";
+                    font-size: 13px;
+                    color: FogTheme.accent-hover;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        // =====================================================================
+        // Native Media Preview Modal (LGPL libheif + LGPL libmpv)
+        // =====================================================================
+        MediaPreviewModal {
+            width: 100%;
+            height: 100%;
+            open: root.preview-open;
+            mode: root.preview-mode;
+            title: root.preview-title;
+            subtitle: root.preview-subtitle;
+            error-text: root.preview-error;
+            preview-image: root.preview-image;
+            has-image: root.preview-has-image;
+            video-frame: root.preview-video-frame;
+            video-has-frame: root.preview-video-has-frame;
+            video-playing: root.preview-video-playing;
+            video-muted: root.preview-video-muted;
+            video-pos: root.preview-video-pos;
+            video-duration: root.preview-video-duration;
+            video-volume <=> root.preview-video-volume;
+            video-time-text: root.preview-video-time-text;
+            video-telemetry: root.preview-video-telemetry;
+            close => { root.close-preview(); }
+            open-another => { root.open-local-preview(); }
+            video-toggle-play => { root.preview-video-toggle-play(); }
+            video-seek(s) => { root.preview-video-seek(s); }
+            video-set-volume(v) => { root.preview-video-set-volume(v); }
+            video-toggle-mute => { root.preview-video-toggle-mute(); }
+            video-viewport-resized(w, h) => { root.preview-video-viewport-resized(w, h); }
+        }
+
+        // =====================================================================
+        // About Modal (Slint Royalty-Free Attribution + LGPL Notices)
+        // =====================================================================
+        if root.about-open : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #00000099;
+
+            TouchArea { clicked => { root.about-open = false; } }
+
+            Rectangle {
+                width: 460px;
+                height: 248px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 12px;
+                background: FogTheme.bg-card;
+                border-width: 1px;
+                border-color: FogTheme.border-strong;
+
+                TouchArea {}
+
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "FogNAS Native v0.3 (Phase 1)";
+                            font-size: 17px;
+                            font-weight: 700;
+                            color: FogTheme.text;
+                        }
+                        Text {
+                            text: "纯 Rust 原生桌面客户端 · 零 WebView2 · 零 Node · 零 GPL";
+                            font-size: 12px;
+                            color: FogTheme.text-sec;
+                        }
+                        Text {
+                            text: "Made with Slint (https://slint.dev)\n• 视频/音频播放：自编 LGPL-2.1+ libmpv-2.dll（动态加载，可替换）\n• HEIC/AVIF 解码：自编 LGPL-3.0 libheif.dll（内置 libde265 + dav1d）\n• 传输内核：fognas-sidecar（全局 16 通道池 + FGMB 微包裹 + L1 节点调度）";
+                            font-size: 12px;
+                            color: FogTheme.accent;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        FogButton {
+                            label: "关闭";
+                            primary: true;
+                            clicked => { root.about-open = false; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // Frameless Window 8-Direction Resize Handles (hidden when maximized)
+        // =====================================================================
+        if !root.is-maximized : Rectangle {
+            x: 6px; y: 0px; width: parent.width - 12px; height: 4px;
+            TouchArea {
+                mouse-cursor: ns-resize;
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.start-resize("north"); } }
+            }
+        }
+        if !root.is-maximized : Rectangle {
+            x: 6px; y: parent.height - 4px; width: parent.width - 12px; height: 4px;
+            TouchArea {
+                mouse-cursor: ns-resize;
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.start-resize("south"); } }
+            }
+        }
+        if !root.is-maximized : Rectangle {
+            x: 0px; y: 6px; width: 4px; height: parent.height - 12px;
+            TouchArea {
+                mouse-cursor: ew-resize;
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.start-resize("west"); } }
+            }
+        }
+        if !root.is-maximized : Rectangle {
+            x: parent.width - 4px; y: 6px; width: 4px; height: parent.height - 12px;
+            TouchArea {
+                mouse-cursor: ew-resize;
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.start-resize("east"); } }
+            }
+        }
+        if !root.is-maximized : Rectangle {
+            x: 0px; y: 0px; width: 8px; height: 8px;
+            TouchArea {
+                mouse-cursor: nwse-resize;
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.start-resize("northwest"); } }
+            }
+        }
+        if !root.is-maximized : Rectangle {
+            x: parent.width - 8px; y: 0px; width: 8px; height: 8px;
+            TouchArea {
+                mouse-cursor: nesw-resize;
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.start-resize("northeast"); } }
+            }
+        }
+        if !root.is-maximized : Rectangle {
+            x: 0px; y: parent.height - 8px; width: 8px; height: 8px;
+            TouchArea {
+                mouse-cursor: nesw-resize;
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.start-resize("southwest"); } }
+            }
+        }
+        if !root.is-maximized : Rectangle {
+            x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px;
+            TouchArea {
+                mouse-cursor: nwse-resize;
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.start-resize("southeast"); } }
+            }
+        }
+    }
+}

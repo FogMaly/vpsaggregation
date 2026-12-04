@@ -1,0 +1,364 @@
+import { ListView } from "std-widgets.slint";
+import { FogTheme } from "theme.slint";
+import { FogButton, FogBadge, FogProgressBar, MetricCard } from "components.slint";
+
+export struct ActiveTransferItem {
+    plan-id: string,
+    file-name: string,
+    direction: string,      // "上传" | "下载"
+    is-upload: bool,
+    target-label: string,
+    progress-pct: float,
+    progress-text: string,
+    speed-text: string,
+    bytes-text: string,
+    eta-text: string,
+    status-text: string,
+}
+
+export struct HistoryTransferItem {
+    file-name: string,
+    direction: string,
+    size-text: string,
+    speed-text: string,
+    status: string,         // "completed" | "failed" | "cancelled"
+    status-label: string,
+    completed-at: string,
+    error-text: string,
+}
+
+export component TransfersView inherits VerticalLayout {
+    in property <int> active-count: 0;
+    in property <string> aggregate-speed-text: "0.0 Mbps";
+    in property <int> completed-count: 0;
+    in property <bool> paused: false;
+    in property <string> daemon-status-text: "运行中";
+    in property <[ActiveTransferItem]> active-items;
+    in property <[HistoryTransferItem]> history-items;
+
+    callback cancel-transfer(string);
+    callback toggle-pause();
+    callback poll-now();
+    callback sync-workspace();
+    callback upload-files();
+    callback upload-folder();
+
+    padding: 18px;
+    spacing: 14px;
+
+    // Header + Actions
+    HorizontalLayout {
+        alignment: space-between;
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "传输队列";
+                font-size: 18px;
+                font-weight: 700;
+                color: FogTheme.text;
+            }
+            Text {
+                text: "实时展示本机与脚本提交的所有上传/下载进度、速率与 ETA（支持单任务取消）";
+                font-size: 12px;
+                color: FogTheme.text-sec;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            FogButton {
+                label: "上传文件";
+                primary: true;
+                clicked => { root.upload-files(); }
+            }
+            FogButton {
+                label: "上传文件夹";
+                accent-style: true;
+                clicked => { root.upload-folder(); }
+            }
+            FogButton {
+                label: root.paused ? "恢复自动拉取" : "暂停自动拉取";
+                clicked => { root.toggle-pause(); }
+            }
+            FogButton {
+                label: "立即轮询";
+                clicked => { root.poll-now(); }
+            }
+            FogButton {
+                label: "同步工作区";
+                clicked => { root.sync-workspace(); }
+            }
+        }
+    }
+
+    // 4 Summary Metric Cards
+    HorizontalLayout {
+        spacing: 10px;
+        MetricCard {
+            horizontal-stretch: 1;
+            title: "进行中任务";
+            value: root.active-count;
+            sub: root.active-count > 0 ? "多节点 L1 并发传输中" : "当前空闲";
+            value-color: root.active-count > 0 ? FogTheme.accent : FogTheme.text;
+        }
+        MetricCard {
+            horizontal-stretch: 1;
+            title: "实时聚合速率";
+            value: root.aggregate-speed-text;
+            sub: "全局 16 通道共享池";
+            value-color: root.active-count > 0 ? FogTheme.ok : FogTheme.text;
+        }
+        MetricCard {
+            horizontal-stretch: 1;
+            title: "历史已完成";
+            value: root.completed-count;
+            sub: "双向 SHA-256 完整校验";
+        }
+        MetricCard {
+            horizontal-stretch: 1;
+            title: "后台拉取引擎";
+            value: root.paused ? "已暂停" : "运行中";
+            sub: root.daemon-status-text;
+            value-color: root.paused ? FogTheme.warn : FogTheme.ok;
+        }
+    }
+
+    // Active Transfers Section
+    Text {
+        text: "进行中 (" + root.active-items.length + ")";
+        font-size: 13px;
+        font-weight: 600;
+        color: FogTheme.text;
+    }
+
+    Rectangle {
+        min-height: 120px;
+        max-height: 290px;
+        vertical-stretch: root.active-items.length > 0 ? 2 : 0;
+        border-radius: 10px;
+        background: FogTheme.bg-card;
+        border-width: 1px;
+        border-color: FogTheme.border;
+        clip: true;
+
+        if root.active-items.length == 0 : VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text {
+                text: "当前没有进行中的传输任务";
+                font-size: 13px;
+                font-weight: 600;
+                color: FogTheme.text-sec;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "可以直接把文件或文件夹拖入窗口，或从 NAS 页发起上传";
+                font-size: 11px;
+                color: FogTheme.text-muted;
+                horizontal-alignment: center;
+            }
+        }
+
+        if root.active-items.length > 0 : ListView {
+            width: 100%;
+            height: 100%;
+
+            for item in root.active-items : Rectangle {
+                height: 82px;
+
+                Rectangle {
+                    x: 8px;
+                    y: 4px;
+                    width: parent.width - 16px;
+                    height: 74px;
+                    border-radius: 8px;
+                    background: FogTheme.bg-panel;
+                    border-width: 1px;
+                    border-color: FogTheme.border-strong;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 7px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                horizontal-stretch: 1;
+                                FogBadge {
+                                    y: (parent.height - self.height) / 2;
+                                    text: item.direction;
+                                    fg: item.is-upload ? FogTheme.accent : FogTheme.ok;
+                                    bg: item.is-upload ? FogTheme.accent-soft : FogTheme.ok-soft;
+                                }
+                                Text {
+                                    text: item.file-name;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: FogTheme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                if item.target-label != "" : Text {
+                                    text: "→ " + item.target-label;
+                                    font-size: 11px;
+                                    color: FogTheme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text {
+                                    text: item.speed-text;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    color: FogTheme.ok;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: item.progress-text;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: FogTheme.text;
+                                    vertical-alignment: center;
+                                }
+                                FogButton {
+                                    btn-height: 24px;
+                                    label: "取消";
+                                    danger: true;
+                                    clicked => { root.cancel-transfer(item.plan-id); }
+                                }
+                            }
+                        }
+
+                        FogProgressBar {
+                            progress: item.progress-pct;
+                            fill-color: item.is-upload ? FogTheme.accent : FogTheme.ok;
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: item.bytes-text + "  ·  " + item.status-text;
+                                font-size: 11px;
+                                color: FogTheme.text-sec;
+                            }
+                            Text {
+                                text: item.eta-text;
+                                font-size: 11px;
+                                color: FogTheme.text-muted;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // History Section
+    Text {
+        text: "最近传输记录 (" + root.history-items.length + ")";
+        font-size: 13px;
+        font-weight: 600;
+        color: FogTheme.text;
+    }
+
+    Rectangle {
+        vertical-stretch: 3;
+        border-radius: 10px;
+        background: FogTheme.bg-card;
+        border-width: 1px;
+        border-color: FogTheme.border;
+        clip: true;
+
+        if root.history-items.length == 0 : VerticalLayout {
+            alignment: center;
+            Text {
+                text: "暂无历史记录";
+                font-size: 12px;
+                color: FogTheme.text-muted;
+                horizontal-alignment: center;
+            }
+        }
+
+        if root.history-items.length > 0 : ListView {
+            width: 100%;
+            height: 100%;
+
+            for h in root.history-items : Rectangle {
+                height: h.error-text != "" ? 54px : 40px;
+
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    alignment: center;
+                    spacing: 2px;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        FogBadge {
+                            y: (parent.height - self.height) / 2;
+                            text: h.direction;
+                            fg: FogTheme.text-sec;
+                            bg: FogTheme.bg-panel;
+                        }
+                        Text {
+                            text: h.file-name;
+                            horizontal-stretch: 3;
+                            font-size: 12px;
+                            color: FogTheme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: h.size-text;
+                            width: 88px;
+                            font-size: 11px;
+                            color: FogTheme.text-sec;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: h.speed-text;
+                            width: 86px;
+                            font-size: 11px;
+                            color: FogTheme.text-sec;
+                            vertical-alignment: center;
+                        }
+                        FogBadge {
+                            y: (parent.height - self.height) / 2;
+                            text: h.status-label;
+                            fg: h.status == "completed" ? FogTheme.ok : (h.status == "cancelled" ? FogTheme.warn : FogTheme.err);
+                            bg: h.status == "completed" ? FogTheme.ok-soft : (h.status == "cancelled" ? FogTheme.warn-soft : FogTheme.err-soft);
+                        }
+                        Text {
+                            text: h.completed-at;
+                            width: 132px;
+                            font-size: 10px;
+                            color: FogTheme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if h.error-text != "" : Text {
+                        text: "原因：" + h.error-text;
+                        font-size: 11px;
+                        color: FogTheme.err;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: 100%;
+                    height: 1px;
+                    background: #ffffff08;
+                }
+            }
+        }
+    }
+}

@@ -36,7 +36,7 @@ impl AppTray {
         menu.append(&item_quit)?;
 
         let tray = TrayIconBuilder::new()
-            .with_tooltip("FogNAS Native (第 0 阶段技术验证)")
+            .with_tooltip("FogNAS — 多通道私密云盘")
             .with_icon(icon)
             .with_menu(Box::new(menu))
             .build()

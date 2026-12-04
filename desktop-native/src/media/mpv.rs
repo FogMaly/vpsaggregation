@@ -331,6 +331,7 @@ pub struct VideoFrame {
 #[derive(Debug, Clone, Default)]
 pub struct MpvState {
     pub api_version: String,
+    #[allow(dead_code)]
     pub mpv_configuration: String,
     pub is_lgpl: bool,
     pub dll_size_mib: f64,
