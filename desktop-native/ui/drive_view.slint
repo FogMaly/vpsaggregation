@@ -1,0 +1,450 @@
+import { ListView } from "std-widgets.slint";
+import { FogTheme } from "theme.slint";
+import { IconBtn, PillBtnPrimary, PillBtnOutline, DriveItemGlyph } from "components.slint";
+
+export struct DriveRowItem {
+    key: string,
+    content-hash: string,
+    file-name: string,
+    kind: string, // folder | video | image | archive | document | audio | other
+    size-text: string,
+    stored-on: string,
+    time-text: string,
+    is-folder: bool,
+    is-local: bool,
+    local-path: string,
+    available: bool,
+}
+
+// 1:1 recreation of desktop/src/desktop/renderer/DriveView.tsx
+export component DriveView inherits Rectangle {
+    in property <string> default-target-name: "群晖 NAS";
+    in property <bool> default-target-online: false;
+    in property <string> cap-compact-text: "";
+    in property <float> cap-used-pct: 0.0;
+
+    in-out property <string> search-query: "";
+    in-out property <string> active-category: "all"; // all | recent | document | image | video | archive | local
+    in property <int> all-count: 0;
+    in property <int> local-count: 0;
+    in property <string> folder-breadcrumb: "";
+    in property <bool> in-subfolder: false;
+    in property <[DriveRowItem]> items;
+
+    callback refresh();
+    callback search-changed(string);
+    callback select-category(string);
+    callback go-root();
+    callback open-folder(string);
+    callback upload-files();
+    callback upload-folder();
+    callback open-local-preview();
+    callback download-file(string, string);
+    callback preview-local-file(string);
+    callback navigate-devices();
+
+    background: FogTheme.bg-app;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // 1. Top integrated bar (.dv-topbar)
+        Rectangle {
+            height: 54px;
+            background: FogTheme.bg-app;
+            border-width: 0px;
+
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        IconBtn {
+                            icon: @image-url("icons/arrow-left.svg");
+                            enabled: root.in-subfolder;
+                            clicked => { root.go-root(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconBtn {
+                            icon: @image-url("icons/refresh.svg");
+                            clicked => { root.refresh(); }
+                        }
+                    }
+                }
+
+                // Rounded search pill (.dv-search-pill)
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 17px;
+                        background: FogTheme.bg-input;
+                        border-width: 1px;
+                        border-color: search-inp.has-focus ? FogTheme.accent : FogTheme.border;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: @image-url("icons/search.svg");
+                                    width: 14px; height: 14px;
+                                    colorize: FogTheme.text-muted;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                background: transparent;
+                                search-inp := TextInput {
+                                    width: 100%;
+                                    height: 100%;
+                                    text <=> root.search-query;
+                                    font-size: 12.5px;
+                                    color: FogTheme.text;
+                                    vertical-alignment: center;
+                                    edited => { root.search-changed(self.text); }
+                                }
+                                if root.search-query == "": Text {
+                                    x: 0px;
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "云盘文件 + 设备目录检索…";
+                                    font-size: 12.5px;
+                                    color: FogTheme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if root.search-query != "": VerticalLayout {
+                                alignment: center;
+                                TouchArea {
+                                    width: 18px; height: 18px;
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.search-query = "";
+                                        root.search-changed("");
+                                    }
+                                    Image {
+                                        source: @image-url("icons/win-close.svg");
+                                        width: 10px; height: 10px; x: 4px; y: 4px;
+                                        colorize: FogTheme.text-muted;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Default NAS Capacity Pill (.dv-capacity-pill)
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 32px;
+                        border-radius: 16px;
+                        background: cap-ta.has-hover ? FogTheme.bg-card-hover : FogTheme.bg-card;
+                        border-width: 1px;
+                        border-color: FogTheme.border;
+
+                        cap-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.navigate-devices(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 7px; height: 7px; border-radius: 3.5px;
+                                    background: default-target-online ? FogTheme.st-ok : FogTheme.st-idle;
+                                }
+                            }
+                            Text {
+                                text: root.default-target-name;
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: FogTheme.text;
+                                vertical-alignment: center;
+                            }
+                            if cap-compact-text != "": Text {
+                                text: root.cap-compact-text;
+                                font-size: 11.5px;
+                                color: FogTheme.text-sec;
+                                vertical-alignment: center;
+                            }
+                            if cap-compact-text != "": VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 48px; height: 5px; border-radius: 2.5px;
+                                    background: FogTheme.border-strong;
+                                    clip: true;
+                                    Rectangle {
+                                        width: parent.width * clamp(cap-used-pct / 100.0, 0.0, 1.0);
+                                        height: 100%;
+                                        border-radius: 2.5px;
+                                        background: FogTheme.accent;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Category Tabs Row (.dv-tabs-row)
+        Rectangle {
+            height: 38px;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 4px;
+                alignment: start;
+
+                for cat in [
+                    { id: "all", label: "全部文件", count: root.all-count },
+                    { id: "recent", label: "最近", count: -1 },
+                    { id: "image", label: "图片", count: -1 },
+                    { id: "video", label: "视频", count: -1 },
+                    { id: "document", label: "文档", count: -1 },
+                    { id: "archive", label: "压缩包", count: -1 },
+                    { id: "local", label: "本机已下", count: root.local-count },
+                ]: Rectangle {
+                    height: 38px;
+                    background: transparent;
+                    ct-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.select-category(cat.id); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 5px;
+                        Text {
+                            text: cat.label;
+                            font-size: 13px;
+                            font-weight: root.active-category == cat.id ? 600 : 500;
+                            color: root.active-category == cat.id
+                                ? FogTheme.text
+                                : (ct-ta.has-hover ? FogTheme.text : FogTheme.text-sec);
+                            vertical-alignment: center;
+                        }
+                        if cat.count > 0: Text {
+                            text: "\{cat.count}";
+                            font-size: 11px;
+                            color: FogTheme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if root.active-category == cat.id: Rectangle {
+                        y: parent.height - 2px;
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: 2px;
+                        border-radius: 1px;
+                        background: FogTheme.accent;
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                width: 100%;
+                height: 1px;
+                background: FogTheme.border;
+            }
+        }
+
+        // 3. Action Bar (.dv-action-bar)
+        Rectangle {
+            height: 50px;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 8px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        PillBtnPrimary {
+                            text: "上传文件";
+                            icon: @image-url("icons/upload.svg");
+                            has-icon: true;
+                            clicked => { root.upload-files(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        PillBtnOutline {
+                            text: "上传文件夹";
+                            clicked => { root.upload-folder(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        PillBtnOutline {
+                            text: "本地媒体预览";
+                            clicked => { root.open-local-preview(); }
+                        }
+                    }
+                    if root.folder-breadcrumb != "": Text {
+                        text: root.folder-breadcrumb;
+                        font-size: 12px;
+                        font-weight: 500;
+                        color: FogTheme.text-sec;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: "共 \{items.length} 项";
+                    font-size: 12px;
+                    color: FogTheme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // 4. Table Header
+        Rectangle {
+            height: 32px;
+            background: FogTheme.bg-panel;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 12px;
+                Text { text: "名称"; font-size: 11.5px; font-weight: 500; color: FogTheme.text-muted; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: "大小"; font-size: 11.5px; font-weight: 500; color: FogTheme.text-muted; vertical-alignment: center; width: 92px; horizontal-alignment: right; }
+                Text { text: "存储位置"; font-size: 11.5px; font-weight: 500; color: FogTheme.text-muted; vertical-alignment: center; width: 130px; }
+                Text { text: "更新时间"; font-size: 11.5px; font-weight: 500; color: FogTheme.text-muted; vertical-alignment: center; width: 136px; }
+                Text { text: "操作"; font-size: 11.5px; font-weight: 500; color: FogTheme.text-muted; vertical-alignment: center; width: 118px; horizontal-alignment: right; }
+            }
+            Rectangle { y: parent.height - 1px; width: 100%; height: 1px; background: FogTheme.border; }
+        }
+
+        // 5. Virtualized File List
+        Rectangle {
+            vertical-stretch: 1;
+            background: FogTheme.bg-app;
+            clip: true;
+
+            if items.length == 0: Text {
+                text: "当前分类下暂无文件 — 可直接拖入本地文件或点击上方「上传文件」";
+                font-size: 13px;
+                color: FogTheme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if items.length > 0: ListView {
+                width: 100%;
+                height: 100%;
+
+                for item in items: Rectangle {
+                    height: 50px;
+                    background: row-ta.has-hover ? FogTheme.row-hover : transparent;
+
+                    row-ta := TouchArea {
+                        mouse-cursor: item.is-folder ? pointer : default;
+                        clicked => {
+                            if (item.is-folder) {
+                                root.open-folder(item.key);
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 11px;
+                            VerticalLayout {
+                                alignment: center;
+                                DriveItemGlyph { kind: item.kind; width: 30px; height: 30px; }
+                            }
+                            Text {
+                                text: item.file-name;
+                                font-size: 13px;
+                                font-weight: item.is-folder ? 600 : 500;
+                                color: FogTheme.text;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                        }
+
+                        Text {
+                            text: item.size-text;
+                            font-size: 12px;
+                            color: FogTheme.text-sec;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            width: 92px;
+                        }
+
+                        Text {
+                            text: item.stored-on;
+                            font-size: 12px;
+                            color: FogTheme.text-muted;
+                            vertical-alignment: center;
+                            width: 130px;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: item.time-text;
+                            font-size: 12px;
+                            color: FogTheme.text-muted;
+                            vertical-alignment: center;
+                            width: 136px;
+                            overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            width: 118px;
+                            spacing: 6px;
+                            alignment: end;
+
+                            if !item.is-folder && item.is-local: VerticalLayout {
+                                alignment: center;
+                                PillBtnOutline {
+                                    text: "预览";
+                                    clicked => { root.preview-local-file(item.local-path); }
+                                }
+                            }
+                            if !item.is-folder: VerticalLayout {
+                                alignment: center;
+                                PillBtnOutline {
+                                    text: "下载";
+                                    enabled: item.available;
+                                    clicked => { root.download-file(item.content-hash, item.file-name); }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        width: 100%;
+                        height: 1px;
+                        background: FogTheme.border;
+                    }
+                }
+            }
+        }
+    }
+}

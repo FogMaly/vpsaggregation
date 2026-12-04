@@ -329,6 +329,7 @@ pub struct VideoFrame {
 }
 
 #[derive(Debug, Clone, Default)]
+#[allow(dead_code)]
 pub struct MpvState {
     pub api_version: String,
     #[allow(dead_code)]
@@ -351,6 +352,7 @@ pub struct MpvState {
     pub last_error: String,
 }
 
+#[allow(dead_code)]
 enum MpvCmd {
     Load(PathBuf),
     TogglePlay,
@@ -480,6 +482,7 @@ impl EmbeddedMpvPlayer {
         self.signal.notify();
     }
 
+    #[allow(dead_code)]
     pub fn stop(&self) {
         let _ = self.cmd_tx.send(MpvCmd::Stop);
         self.signal.notify();

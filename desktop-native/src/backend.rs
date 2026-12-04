@@ -33,10 +33,15 @@ pub enum BackendCommand {
     },
     StartUploads {
         file_paths: Vec<String>,
+        target_node_id: Option<String>,
         target_volume: Option<String>,
         target_account: Option<String>,
         target_folder: Option<String>,
         dest_label: String,
+    },
+    DispatchTransfer {
+        content_hash: String,
+        file_name: String,
     },
     CancelTransfer(String),
     UpdateSettings(Value),
@@ -59,6 +64,7 @@ pub enum BackendEvent {
         result: Result<Value, String>,
     },
     TransferCancelled {
+        #[allow(dead_code)]
         plan_id: String,
         ok: bool,
     },
@@ -325,6 +331,7 @@ impl BackendService {
                                 }
                                 BackendCommand::StartUploads {
                                     file_paths,
+                                    target_node_id,
                                     target_volume,
                                     target_account,
                                     target_folder,
@@ -333,6 +340,7 @@ impl BackendService {
                                     h.spawn(async move {
                                         let payload = json!({
                                             "filePaths": file_paths,
+                                            "targetNodeId": target_node_id,
                                             "targetVolume": target_volume,
                                             "targetAccount": target_account,
                                             "targetFolder": target_folder,
@@ -341,6 +349,28 @@ impl BackendService {
                                         let res = rt.start_uploads(payload).map_err(|e| format!("{e:#}"));
                                         out.push(BackendEvent::UploadSubmitted { dest_label, result: res });
                                         out.push(BackendEvent::StateSnapshot(rt.get_full_state()));
+                                    });
+                                }
+                                BackendCommand::DispatchTransfer {
+                                    content_hash,
+                                    file_name,
+                                } => {
+                                    h.spawn(async move {
+                                        match rt.dispatch_transfer(&content_hash, None).await {
+                                            Ok(_) => {
+                                                out.push(BackendEvent::StateSnapshot(rt.get_full_state()));
+                                                out.push(BackendEvent::Toast {
+                                                    level: "ok",
+                                                    message: format!("已开始高速下载「{file_name}」到本机"),
+                                                });
+                                            }
+                                            Err(e) => {
+                                                out.push(BackendEvent::Toast {
+                                                    level: "err",
+                                                    message: format!("下载失败: {e:#}"),
+                                                });
+                                            }
+                                        }
                                     });
                                 }
                                 BackendCommand::CancelTransfer(plan_id) => {

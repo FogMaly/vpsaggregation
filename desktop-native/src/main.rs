@@ -30,7 +30,7 @@ fn main() -> anyhow::Result<()> {
     // 1. Install crash logger (%APPDATA%\FogNAS\crash.log) before touching GUI or drivers.
     let home_root = crash::default_data_home();
     let crash_log_path = home_root.join("crash.log");
-    crash::install_crash_log(crash_log_path.clone());
+    crash::install_crash_log(crash_log_path);
 
     // 2. Select Winit backend for native OS drag-drop, frameless chrome, and Win11 DWM hooks.
     slint::BackendSelector::new()
@@ -39,14 +39,13 @@ fn main() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("Slint BackendSelector failed: {e}"))?;
 
     let app = AppWindow::new()?;
-    app.set_crash_log_path(crash_log_path.to_string_lossy().as_ref().into());
 
     // 3. Start isolated Tokio BackendService (DesktopRuntime + Axum + daemon-endpoint.json + EventBus)
     let inbox = EventInbox::new(Arc::new(|| {
         let _ = slint::invoke_from_event_loop(|| {});
     }));
     let backend_svc = BackendService::start(home_root, inbox.clone())?;
-    app.set_daemon_port_text(format!("127.0.0.1:{}", backend_svc.port).into());
+    app.set_daemon_port(backend_svc.port as i32);
     let backend = Arc::new(Mutex::new(backend_svc));
 
     // 4. Bind UI-thread Controller (zero Rc crossing threads)

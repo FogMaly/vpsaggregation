@@ -1,362 +1,676 @@
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { FogTheme } from "theme.slint";
-import { FogButton, FogBadge, FogProgressBar, MetricCard } from "components.slint";
+import { PillBtnPrimary, PillBtnSecondary, PillBtnOutline, IconBtn, DriveItemGlyph } from "components.slint";
 
 export struct ActiveTransferItem {
     plan-id: string,
     file-name: string,
-    direction: string,      // "上传" | "下载"
-    is-upload: bool,
+    kind: string,
+    direction: string, // "upload" | "download"
     target-label: string,
     progress-pct: float,
     progress-text: string,
+    meta-text: string,
     speed-text: string,
-    bytes-text: string,
-    eta-text: string,
-    status-text: string,
 }
 
 export struct HistoryTransferItem {
+    plan-id: string,
     file-name: string,
+    kind: string,
     direction: string,
+    status: string,
+    status-text: string,
     size-text: string,
     speed-text: string,
-    status: string,         // "completed" | "failed" | "cancelled"
-    status-label: string,
-    completed-at: string,
-    error-text: string,
+    time-text: string,
+    target-label: string,
 }
 
-export component TransfersView inherits VerticalLayout {
+// 1:1 Google One Style Transfers & Activity Center from desktop/src/desktop/renderer/TransfersView.tsx
+export component TransfersView inherits ScrollView {
+    in property <bool> is-paused: false;
+    in property <bool> configured: false;
     in property <int> active-count: 0;
-    in property <string> aggregate-speed-text: "0.0 Mbps";
+    in property <int> active-upload-count: 0;
+    in property <int> active-download-count: 0;
     in property <int> completed-count: 0;
-    in property <bool> paused: false;
-    in property <string> daemon-status-text: "运行中";
+    in property <string> completed-bytes-text: "0 B";
+    in property <string> aggregate-speed-text: "0.0 Mbps";
+    in property <string> default-target-name: "群晖 NAS";
+    in property <string> output-dir-short: "";
+    in property <string> queue-progress-label: "当前传输队列空闲 · 暂无进行中的上传或下载任务";
+    in property <float> queue-progress-pct: 0.0;
+    in property <string> queue-progress-pct-text: "0%";
+
+    // Storage meter
+    in property <string> storage-headline-detail: "";
+    in property <string> storage-free-label: "多通道自动加速";
+    in property <float> seg-video-pct: 0.0;
+    in property <float> seg-doc-pct: 0.0;
+    in property <float> seg-nas-pct: 0.0;
+
+    in-out property <string> queue-tab: "uploading"; // uploading | downloading | completed
+    in-out property <string> search-query: "";
     in property <[ActiveTransferItem]> active-items;
     in property <[HistoryTransferItem]> history-items;
 
-    callback cancel-transfer(string);
+    callback quick-upload();
     callback toggle-pause();
     callback poll-now();
-    callback sync-workspace();
-    callback upload-files();
-    callback upload-folder();
+    callback open-output-dir();
+    callback select-queue-tab(string);
+    callback search-changed(string);
+    callback cancel-transfer(string);
+    callback navigate-drive();
 
-    padding: 18px;
-    spacing: 14px;
+    content-width: self.width;
 
-    // Header + Actions
-    HorizontalLayout {
-        alignment: space-between;
-
-        VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: "传输队列";
-                font-size: 18px;
-                font-weight: 700;
-                color: FogTheme.text;
-            }
-            Text {
-                text: "实时展示本机与脚本提交的所有上传/下载进度、速率与 ETA（支持单任务取消）";
-                font-size: 12px;
-                color: FogTheme.text-sec;
-            }
-        }
+    VerticalLayout {
+        padding-top: 20px;
+        padding-bottom: 28px;
+        padding-left: 24px;
+        padding-right: 24px;
+        alignment: start;
 
         HorizontalLayout {
-            spacing: 8px;
-            FogButton {
-                label: "上传文件";
-                primary: true;
-                clicked => { root.upload-files(); }
-            }
-            FogButton {
-                label: "上传文件夹";
-                accent-style: true;
-                clicked => { root.upload-folder(); }
-            }
-            FogButton {
-                label: root.paused ? "恢复自动拉取" : "暂停自动拉取";
-                clicked => { root.toggle-pause(); }
-            }
-            FogButton {
-                label: "立即轮询";
-                clicked => { root.poll-now(); }
-            }
-            FogButton {
-                label: "同步工作区";
-                clicked => { root.sync-workspace(); }
-            }
-        }
-    }
-
-    // 4 Summary Metric Cards
-    HorizontalLayout {
-        spacing: 10px;
-        MetricCard {
-            horizontal-stretch: 1;
-            title: "进行中任务";
-            value: root.active-count;
-            sub: root.active-count > 0 ? "多节点 L1 并发传输中" : "当前空闲";
-            value-color: root.active-count > 0 ? FogTheme.accent : FogTheme.text;
-        }
-        MetricCard {
-            horizontal-stretch: 1;
-            title: "实时聚合速率";
-            value: root.aggregate-speed-text;
-            sub: "全局 16 通道共享池";
-            value-color: root.active-count > 0 ? FogTheme.ok : FogTheme.text;
-        }
-        MetricCard {
-            horizontal-stretch: 1;
-            title: "历史已完成";
-            value: root.completed-count;
-            sub: "双向 SHA-256 完整校验";
-        }
-        MetricCard {
-            horizontal-stretch: 1;
-            title: "后台拉取引擎";
-            value: root.paused ? "已暂停" : "运行中";
-            sub: root.daemon-status-text;
-            value-color: root.paused ? FogTheme.warn : FogTheme.ok;
-        }
-    }
-
-    // Active Transfers Section
-    Text {
-        text: "进行中 (" + root.active-items.length + ")";
-        font-size: 13px;
-        font-weight: 600;
-        color: FogTheme.text;
-    }
-
-    Rectangle {
-        min-height: 120px;
-        max-height: 290px;
-        vertical-stretch: root.active-items.length > 0 ? 2 : 0;
-        border-radius: 10px;
-        background: FogTheme.bg-card;
-        border-width: 1px;
-        border-color: FogTheme.border;
-        clip: true;
-
-        if root.active-items.length == 0 : VerticalLayout {
             alignment: center;
-            spacing: 6px;
-            Text {
-                text: "当前没有进行中的传输任务";
-                font-size: 13px;
-                font-weight: 600;
-                color: FogTheme.text-sec;
-                horizontal-alignment: center;
-            }
-            Text {
-                text: "可以直接把文件或文件夹拖入窗口，或从 NAS 页发起上传";
-                font-size: 11px;
-                color: FogTheme.text-muted;
-                horizontal-alignment: center;
-            }
-        }
+            VerticalLayout {
+                width: min(980px, root.width - 56px);
+                spacing: 22px;
 
-        if root.active-items.length > 0 : ListView {
-            width: 100%;
-            height: 100%;
-
-            for item in root.active-items : Rectangle {
-                height: 82px;
-
+                // 1. Google One Hero Card (.g1-hero-card)
                 Rectangle {
-                    x: 8px;
-                    y: 4px;
-                    width: parent.width - 16px;
-                    height: 74px;
-                    border-radius: 8px;
-                    background: FogTheme.bg-panel;
+                    border-radius: 20px;
+                    background: FogTheme.bg-card;
                     border-width: 1px;
-                    border-color: FogTheme.border-strong;
+                    border-color: FogTheme.border;
 
                     VerticalLayout {
-                        padding: 10px;
-                        spacing: 7px;
+                        padding: 22px;
+                        spacing: 18px;
 
+                        // Top row: 48px status ring + headline + pill actions
                         HorizontalLayout {
+                            spacing: 16px;
                             alignment: space-between;
-                            spacing: 10px;
+
+                            HorizontalLayout {
+                                spacing: 15px;
+                                horizontal-stretch: 1;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 48px;
+                                        height: 48px;
+                                        border-radius: 24px;
+                                        background: active-count > 0
+                                            ? FogTheme.accent-soft
+                                            : (is-paused ? FogTheme.st-warn-soft : FogTheme.st-ok-soft);
+
+                                        Image {
+                                            width: 22px;
+                                            height: 22px;
+                                            x: 13px;
+                                            y: 13px;
+                                            source: active-count > 0
+                                                ? @image-url("icons/refresh.svg")
+                                                : (is-paused ? @image-url("icons/pause.svg") : @image-url("icons/check.svg"));
+                                            colorize: active-count > 0
+                                                ? FogTheme.accent
+                                                : (is-paused ? FogTheme.st-warn : FogTheme.st-ok);
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 4px;
+
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        alignment: start;
+                                        Text {
+                                            text: active-count > 0
+                                                ? "正在加速传输 \{active-count} 个文件"
+                                                : (is-paused ? "传输队列已暂停" : "所有文件均已同步");
+                                            font-size: 20px;
+                                            font-weight: 600;
+                                            color: FogTheme.text;
+                                        }
+                                        if active-count > 0: VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                height: 22px;
+                                                border-radius: 11px;
+                                                background: FogTheme.accent-soft;
+                                                HorizontalLayout {
+                                                    padding-left: 10px; padding-right: 10px;
+                                                    Text {
+                                                        text: root.aggregate-speed-text;
+                                                        font-size: 12px;
+                                                        font-weight: 600;
+                                                        color: FogTheme.accent;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: active-count > 0
+                                            ? "多通道并发引擎运行中 · 默认存入 \{default-target-name}"
+                                            : "当前无进行中任务 · 历史已完成 \{completed-count} 个文件（\{completed-bytes-text}）";
+                                        font-size: 13px;
+                                        color: FogTheme.text-sec;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
 
                             HorizontalLayout {
                                 spacing: 8px;
-                                horizontal-stretch: 1;
-                                FogBadge {
-                                    y: (parent.height - self.height) / 2;
-                                    text: item.direction;
-                                    fg: item.is-upload ? FogTheme.accent : FogTheme.ok;
-                                    bg: item.is-upload ? FogTheme.accent-soft : FogTheme.ok-soft;
+                                VerticalLayout {
+                                    alignment: center;
+                                    PillBtnPrimary {
+                                        text: "上传文件";
+                                        icon: @image-url("icons/upload.svg");
+                                        has-icon: true;
+                                        clicked => { root.quick-upload(); }
+                                    }
                                 }
-                                Text {
-                                    text: item.file-name;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    color: FogTheme.text;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    horizontal-stretch: 1;
+                                VerticalLayout {
+                                    alignment: center;
+                                    PillBtnSecondary {
+                                        text: is-paused ? "恢复传输" : "暂停队列";
+                                        clicked => { root.toggle-pause(); }
+                                    }
                                 }
-                                if item.target-label != "" : Text {
-                                    text: "→ " + item.target-label;
-                                    font-size: 11px;
-                                    color: FogTheme.text-muted;
-                                    vertical-alignment: center;
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconBtn {
+                                        icon: @image-url("icons/refresh.svg");
+                                        round: true;
+                                        btn-size: 36px;
+                                        enabled: root.configured;
+                                        clicked => { root.poll-now(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Overall Queue Progress Box (.g1-queue-progress-box)
+                        Rectangle {
+                            border-radius: 12px;
+                            background: FogTheme.bg-panel;
+                            border-width: 1px;
+                            border-color: FogTheme.border;
+
+                            VerticalLayout {
+                                padding: 13px;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: root.queue-progress-label;
+                                        font-size: 12.5px;
+                                        color: FogTheme.text-sec;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: root.queue-progress-pct-text;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        color: active-count > 0
+                                            ? FogTheme.accent
+                                            : (is-paused ? FogTheme.st-warn : FogTheme.text-muted);
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 7px;
+                                    border-radius: 3.5px;
+                                    background: FogTheme.bg-card;
+                                    border-width: 1px;
+                                    border-color: FogTheme.border;
+                                    clip: true;
+                                    if active-count > 0: Rectangle {
+                                        width: parent.width * max(0.02, min(1.0, queue-progress-pct / 100.0));
+                                        height: 100%;
+                                        border-radius: 3.5px;
+                                        background: is-paused ? FogTheme.st-warn : FogTheme.accent;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Multi-segment NAS Storage Meter (.g1-storage-block)
+                        Rectangle { height: 1px; background: FogTheme.border; }
+
+                        VerticalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text { text: root.default-target-name; font-size: 13px; font-weight: 600; color: FogTheme.text; }
+                                    Text { text: root.storage-headline-detail; font-size: 13px; color: FogTheme.text-sec; }
+                                }
+                                Text { text: root.storage-free-label; font-size: 12.5px; color: FogTheme.text-muted; }
+                            }
+
+                            Rectangle {
+                                height: 10px;
+                                border-radius: 5px;
+                                background: FogTheme.bg-panel;
+                                clip: true;
+                                if seg-video-pct > 0: Rectangle {
+                                    x: 0px; y: 0px;
+                                    width: parent.width * clamp(seg-video-pct / 100.0, 0.0, 1.0);
+                                    height: 100%; background: #4285f4;
+                                }
+                                if seg-doc-pct > 0: Rectangle {
+                                    x: parent.width * clamp(seg-video-pct / 100.0, 0.0, 1.0); y: 0px;
+                                    width: parent.width * clamp(seg-doc-pct / 100.0, 0.0, 1.0);
+                                    height: 100%; background: #34a853;
+                                }
+                                if seg-nas-pct > 0: Rectangle {
+                                    x: parent.width * clamp((seg-video-pct + seg-doc-pct) / 100.0, 0.0, 1.0); y: 0px;
+                                    width: parent.width * clamp(seg-nas-pct / 100.0, 0.0, 1.0);
+                                    height: 100%; background: #fbbc04;
                                 }
                             }
 
                             HorizontalLayout {
-                                spacing: 10px;
-                                Text {
-                                    text: item.speed-text;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                    color: FogTheme.ok;
-                                    vertical-alignment: center;
+                                alignment: space-between;
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    HorizontalLayout {
+                                        spacing: 5px;
+                                        VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: #4285f4; } }
+                                        Text { text: "云盘影音"; font-size: 11.5px; color: FogTheme.text-sec; vertical-alignment: center; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 5px;
+                                        VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: #34a853; } }
+                                        Text { text: "文档与归档"; font-size: 11.5px; color: FogTheme.text-sec; vertical-alignment: center; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 5px;
+                                        VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: #fbbc04; } }
+                                        Text { text: "NAS 已有数据"; font-size: 11.5px; color: FogTheme.text-sec; vertical-alignment: center; }
+                                    }
                                 }
-                                Text {
-                                    text: item.progress-text;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    color: FogTheme.text;
-                                    vertical-alignment: center;
-                                }
-                                FogButton {
-                                    btn-height: 24px;
-                                    label: "取消";
-                                    danger: true;
-                                    clicked => { root.cancel-transfer(item.plan-id); }
-                                }
-                            }
-                        }
 
-                        FogProgressBar {
-                            progress: item.progress-pct;
-                            fill-color: item.is-upload ? FogTheme.accent : FogTheme.ok;
-                        }
-
-                        HorizontalLayout {
-                            alignment: space-between;
-                            Text {
-                                text: item.bytes-text + "  ·  " + item.status-text;
-                                font-size: 11px;
-                                color: FogTheme.text-sec;
-                            }
-                            Text {
-                                text: item.eta-text;
-                                font-size: 11px;
-                                color: FogTheme.text-muted;
+                                if output-dir-short != "": HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "本机接收目录：\{output-dir-short}";
+                                        font-size: 11.5px;
+                                        color: FogTheme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        width: 56px;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.open-output-dir(); }
+                                        Text {
+                                            text: "打开目录";
+                                            font-size: 11.5px;
+                                            font-weight: 500;
+                                            color: FogTheme.accent;
+                                            vertical-alignment: center;
+                                            horizontal-alignment: right;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
-    }
 
-    // History Section
-    Text {
-        text: "最近传输记录 (" + root.history-items.length + ")";
-        font-size: 13px;
-        font-weight: 600;
-        color: FogTheme.text;
-    }
-
-    Rectangle {
-        vertical-stretch: 3;
-        border-radius: 10px;
-        background: FogTheme.bg-card;
-        border-width: 1px;
-        border-color: FogTheme.border;
-        clip: true;
-
-        if root.history-items.length == 0 : VerticalLayout {
-            alignment: center;
-            Text {
-                text: "暂无历史记录";
-                font-size: 12px;
-                color: FogTheme.text-muted;
-                horizontal-alignment: center;
-            }
-        }
-
-        if root.history-items.length > 0 : ListView {
-            width: 100%;
-            height: 100%;
-
-            for h in root.history-items : Rectangle {
-                height: h.error-text != "" ? 54px : 40px;
-
+                // 2. Queue Tabs Toolbar (.g1-activity-toolbar)
                 VerticalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    alignment: center;
-                    spacing: 2px;
+                    spacing: 12px;
 
                     HorizontalLayout {
-                        spacing: 10px;
-                        FogBadge {
-                            y: (parent.height - self.height) / 2;
-                            text: h.direction;
-                            fg: FogTheme.text-sec;
-                            bg: FogTheme.bg-panel;
+                        alignment: space-between;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for qtab in [
+                                { id: "uploading", label: "正在上传", count: root.active-upload-count },
+                                { id: "downloading", label: "正在下载", count: root.active-download-count },
+                                { id: "completed", label: "已完成", count: root.history-items.length },
+                            ]: Rectangle {
+                                height: 34px;
+                                border-radius: 17px;
+                                background: root.queue-tab == qtab.id
+                                    ? FogTheme.pill-active-bg
+                                    : (qt-ta.has-hover ? FogTheme.bg-card : transparent);
+                                border-width: 1px;
+                                border-color: root.queue-tab == qtab.id ? FogTheme.border-strong : FogTheme.border;
+
+                                qt-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.select-queue-tab(qtab.id); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 14px; padding-right: 14px; spacing: 6px;
+                                    Text {
+                                        text: qtab.label;
+                                        font-size: 12.5px;
+                                        font-weight: root.queue-tab == qtab.id ? 600 : 500;
+                                        color: root.queue-tab == qtab.id ? FogTheme.text : FogTheme.text-sec;
+                                        vertical-alignment: center;
+                                    }
+                                    if qtab.count > 0: VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            min-width: 18px; height: 18px; border-radius: 9px;
+                                            background: FogTheme.accent-soft;
+                                            HorizontalLayout {
+                                                padding-left: 5px; padding-right: 5px;
+                                                Text {
+                                                    text: "\{qtab.count}";
+                                                    font-size: 10.5px;
+                                                    font-weight: 700;
+                                                    color: FogTheme.accent;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Text {
-                            text: h.file-name;
-                            horizontal-stretch: 3;
-                            font-size: 12px;
-                            color: FogTheme.text;
-                            vertical-alignment: center;
-                            overflow: elide;
+
+                        // Search box (.g1-search-box)
+                        Rectangle {
+                            width: 240px;
+                            height: 34px;
+                            border-radius: 17px;
+                            background: FogTheme.bg-input;
+                            border-width: 1px;
+                            border-color: q-inp.has-focus ? FogTheme.accent : FogTheme.border;
+
+                            HorizontalLayout {
+                                padding-left: 11px; padding-right: 10px; spacing: 7px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        source: @image-url("icons/search.svg");
+                                        width: 13px; height: 13px;
+                                        colorize: FogTheme.text-muted;
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: transparent;
+                                    q-inp := TextInput {
+                                        width: 100%;
+                                        height: 100%;
+                                        text <=> root.search-query;
+                                        font-size: 12px;
+                                        color: FogTheme.text;
+                                        vertical-alignment: center;
+                                        edited => { root.search-changed(self.text); }
+                                    }
+                                    if root.search-query == "": Text {
+                                        x: 0px;
+                                        width: 100%;
+                                        height: 100%;
+                                        text: root.queue-tab == "completed" ? "搜索已完成记录…" : "筛选当前任务…";
+                                        font-size: 12px;
+                                        color: FogTheme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
                         }
-                        Text {
-                            text: h.size-text;
-                            width: 88px;
-                            font-size: 11px;
-                            color: FogTheme.text-sec;
-                            vertical-alignment: center;
+                    }
+
+                    // Active Queue Tab Content
+                    if queue-tab != "completed" && active-items.length == 0: Rectangle {
+                        border-radius: 16px;
+                        background: FogTheme.bg-card;
+                        border-width: 1px;
+                        border-color: FogTheme.border;
+
+                        VerticalLayout {
+                            padding: 36px;
+                            spacing: 10px;
+                            alignment: center;
+
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 52px; height: 52px; border-radius: 26px;
+                                    background: FogTheme.bg-panel;
+                                    border-width: 1px; border-color: FogTheme.border;
+                                    Image {
+                                        width: 24px; height: 24px; x: 14px; y: 14px;
+                                        source: queue-tab == "uploading" ? @image-url("icons/upload.svg") : @image-url("icons/download.svg");
+                                        colorize: FogTheme.text-muted;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: queue-tab == "uploading" ? "当前没有正在上传的任务" : "当前没有正在下载的任务";
+                                font-size: 15px;
+                                font-weight: 600;
+                                color: FogTheme.text;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: queue-tab == "uploading"
+                                    ? "新上传的文件或拖入窗口的文件夹会在此实时显示进度，完成后自动归入「已完成」并直存 \{default-target-name}。"
+                                    : "在「首页」或「我的云盘」点击下载文件时，将在此实时显示多通道并发进度。";
+                                font-size: 12.5px;
+                                color: FogTheme.text-muted;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 10px;
+                                padding-top: 8px;
+                                if queue-tab == "uploading": PillBtnPrimary {
+                                    text: "上传文件到 NAS";
+                                    clicked => { root.quick-upload(); }
+                                }
+                                if queue-tab == "downloading": PillBtnPrimary {
+                                    text: "前往我的云盘";
+                                    clicked => { root.navigate-drive(); }
+                                }
+                                if history-items.length > 0: PillBtnSecondary {
+                                    text: "查看已完成 (\{history-items.length})";
+                                    clicked => { root.select-queue-tab("completed"); }
+                                }
+                            }
                         }
-                        Text {
-                            text: h.speed-text;
-                            width: 86px;
-                            font-size: 11px;
-                            color: FogTheme.text-sec;
-                            vertical-alignment: center;
+                    }
+
+                    if queue-tab != "completed" && active-items.length > 0: Rectangle {
+                        border-radius: 16px;
+                        background: FogTheme.bg-card;
+                        border-width: 1px;
+                        border-color: FogTheme.border;
+                        clip: true;
+
+                        VerticalLayout {
+                            for item in active-items: VerticalLayout {
+                                HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 14px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        DriveItemGlyph { kind: item.kind; width: 34px; height: 34px; }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            alignment: space-between;
+                                            Text {
+                                                text: item.file-name;
+                                                font-size: 13.5px;
+                                                font-weight: 600;
+                                                color: FogTheme.text;
+                                                horizontal-stretch: 1;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: item.progress-text;
+                                                font-size: 12.5px;
+                                                font-weight: 600;
+                                                color: FogTheme.accent;
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 6px;
+                                            border-radius: 3px;
+                                            background: FogTheme.bg-panel;
+                                            clip: true;
+                                            Rectangle {
+                                                width: parent.width * max(0.02, min(1.0, item.progress-pct / 100.0));
+                                                height: 100%;
+                                                border-radius: 3px;
+                                                background: FogTheme.accent;
+                                            }
+                                        }
+                                        Text {
+                                            text: item.meta-text;
+                                            font-size: 11.5px;
+                                            color: FogTheme.text-sec;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        PillBtnOutline {
+                                            text: "取消";
+                                            danger: true;
+                                            clicked => { root.cancel-transfer(item.plan-id); }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: FogTheme.border; }
+                            }
                         }
-                        FogBadge {
-                            y: (parent.height - self.height) / 2;
-                            text: h.status-label;
-                            fg: h.status == "completed" ? FogTheme.ok : (h.status == "cancelled" ? FogTheme.warn : FogTheme.err);
-                            bg: h.status == "completed" ? FogTheme.ok-soft : (h.status == "cancelled" ? FogTheme.warn-soft : FogTheme.err-soft);
-                        }
-                        Text {
-                            text: h.completed-at;
-                            width: 132px;
-                            font-size: 10px;
+                    }
+
+                    // Completed History List
+                    if queue-tab == "completed": Rectangle {
+                        height: max(220px, min(520px, history-items.length * 54px + 4px));
+                        border-radius: 16px;
+                        background: FogTheme.bg-card;
+                        border-width: 1px;
+                        border-color: FogTheme.border;
+                        clip: true;
+
+                        if history-items.length == 0: Text {
+                            text: "暂无历史传输记录";
+                            font-size: 13px;
                             color: FogTheme.text-muted;
+                            horizontal-alignment: center;
                             vertical-alignment: center;
                         }
-                    }
 
-                    if h.error-text != "" : Text {
-                        text: "原因：" + h.error-text;
-                        font-size: 11px;
-                        color: FogTheme.err;
-                        overflow: elide;
-                    }
-                }
+                        if history-items.length > 0: ListView {
+                            width: 100%;
+                            height: 100%;
 
-                Rectangle {
-                    y: parent.height - 1px;
-                    width: 100%;
-                    height: 1px;
-                    background: #ffffff08;
+                            for rec in history-items: Rectangle {
+                                height: 54px;
+                                background: h-ta.has-hover ? FogTheme.row-hover : transparent;
+                                h-ta := TouchArea {}
+
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        DriveItemGlyph { kind: rec.kind; width: 30px; height: 30px; }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: rec.file-name;
+                                            font-size: 13px;
+                                            font-weight: 500;
+                                            color: FogTheme.text;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: rec.direction == "upload"
+                                                ? "\{rec.size-text} · 存入 \{rec.target-label}"
+                                                : "\{rec.size-text} · 下载至 \{rec.target-label}";
+                                            font-size: 11.5px;
+                                            color: FogTheme.text-muted;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: rec.speed-text;
+                                        font-size: 12px;
+                                        font-weight: 500;
+                                        color: FogTheme.text-sec;
+                                        vertical-alignment: center;
+                                        width: 88px;
+                                        horizontal-alignment: right;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        width: 68px;
+                                        Rectangle {
+                                            height: 22px;
+                                            border-radius: 11px;
+                                            background: rec.status == "completed" ? FogTheme.st-ok-soft : FogTheme.st-err-soft;
+                                            HorizontalLayout {
+                                                padding-left: 8px; padding-right: 8px;
+                                                Text {
+                                                    text: rec.status-text;
+                                                    font-size: 11px;
+                                                    font-weight: 600;
+                                                    color: rec.status == "completed" ? FogTheme.st-ok : FogTheme.st-err;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: rec.time-text;
+                                        font-size: 11.5px;
+                                        color: FogTheme.text-muted;
+                                        vertical-alignment: center;
+                                        width: 116px;
+                                        horizontal-alignment: right;
+                                    }
+                                }
+
+                                Rectangle { y: parent.height - 1px; width: 100%; height: 1px; background: FogTheme.border; }
+                            }
+                        }
+                    }
                 }
             }
         }

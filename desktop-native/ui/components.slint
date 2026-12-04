@@ -1,235 +1,431 @@
 import { FogTheme } from "theme.slint";
 
-export component FogButton inherits Rectangle {
+// Collapsible Sidebar nav item (216px expanded <-> 56px slim rail)
+export component SidebarNavItem inherits Rectangle {
+    in property <image> icon;
     in property <string> label;
-    in property <bool> primary: false;
-    in property <bool> accent-style: false;
-    in property <bool> danger: false;
-    in property <bool> enabled: true;
-    in property <length> btn-height: 32px;
+    in property <bool> active: false;
+    in property <bool> collapsed: false;
+    in property <int> badge-count: 0;
+    in property <int> meta-count: -1;
     callback clicked();
 
-    height: btn-height;
-    border-radius: 7px;
-    border-width: primary || accent-style ? 0px : 1px;
-    border-color: danger ? FogTheme.err : (ta.has-hover ? FogTheme.border-strong : FogTheme.border);
-    background: !enabled ? #202020
-        : primary ? (ta.pressed ? #cfcfcf : (ta.has-hover ? #ffffff : FogTheme.btn-primary-bg))
-        : accent-style ? (ta.pressed ? #1a6fd6 : (ta.has-hover ? FogTheme.accent-hover : FogTheme.accent))
-        : danger ? (ta.has-hover ? #ef444438 : FogTheme.err-soft)
-        : (ta.pressed ? #2c2c2c : (ta.has-hover ? FogTheme.bg-card-hover : FogTheme.bg-card));
+    height: collapsed ? 38px : 36px;
+    border-radius: 10px;
+    background: active
+        ? FogTheme.pill-active-bg
+        : (ta.has-hover ? FogTheme.bg-card : transparent);
+    border-width: 1px;
+    border-color: active ? FogTheme.border-strong : transparent;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    if !collapsed: HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 17px;
+                height: 17px;
+                colorize: active ? FogTheme.text : (ta.has-hover ? FogTheme.text : FogTheme.text-sec);
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: 12.5px;
+            font-weight: active ? 600 : 500;
+            color: active ? FogTheme.text : (ta.has-hover ? FogTheme.text : FogTheme.text-sec);
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        if badge-count > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                min-width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: FogTheme.btn-primary-bg;
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    Text {
+                        text: badge-count > 99 ? "99+" : "\{badge-count}";
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        color: FogTheme.btn-primary-fg;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if badge-count == 0 && meta-count >= 0: Text {
+            text: "\{meta-count}";
+            font-size: 11px;
+            color: FogTheme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+
+    if collapsed: Image {
+        source: root.icon;
+        width: 18px;
+        height: 18px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: active ? FogTheme.text : (ta.has-hover ? FogTheme.text : FogTheme.text-sec);
+    }
+
+    if collapsed && badge-count > 0: Rectangle {
+        x: parent.width - self.width - 1px;
+        y: 1px;
+        min-width: 15px;
+        height: 15px;
+        border-radius: 7.5px;
+        background: FogTheme.btn-primary-bg;
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            Text {
+                text: badge-count > 9 ? "9+" : "\{badge-count}";
+                font-size: 9.5px;
+                font-weight: 700;
+                color: FogTheme.btn-primary-fg;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// Editorial blue pill primary button (.hm-btn-primary / .g1-btn-primary)
+export component PillBtnPrimary inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 18px;
+    background: !enabled
+        ? FogTheme.bg-card
+        : (ta.pressed ? FogTheme.accent : (ta.has-hover ? FogTheme.accent-hover : FogTheme.accent));
+    opacity: enabled ? 1.0 : 0.45;
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 7px;
+        alignment: center;
+
+        if has-icon: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 14px;
+                height: 14px;
+                colorize: #ffffff;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 13px;
+            font-weight: 500;
+            color: #ffffff;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Editorial outline / tonal pill button (.hm-btn-secondary / .g1-btn-tonal)
+export component PillBtnSecondary inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 18px;
+    background: ta.has-hover && enabled ? FogTheme.bg-card-hover : FogTheme.bg-panel;
+    border-width: 1px;
+    border-color: ta.has-hover && enabled ? FogTheme.accent : FogTheme.border-strong;
+    opacity: enabled ? 1.0 : 0.45;
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 15px;
+        padding-right: 15px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-size: 13px;
+            font-weight: 500;
+            color: FogTheme.text;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Compact outline pill (.dv-pill-outline)
+export component PillBtnOutline inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 15px;
+    background: ta.has-hover && enabled
+        ? (danger ? FogTheme.st-err-soft : FogTheme.bg-card-hover)
+        : FogTheme.bg-card;
+    border-width: 1px;
+    border-color: danger ? FogTheme.st-err : (ta.has-hover && enabled ? FogTheme.accent : FogTheme.border-strong);
+    opacity: enabled ? 1.0 : 0.45;
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
 
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
         alignment: center;
         Text {
-            text: root.label;
+            text: root.text;
             font-size: 12px;
-            font-weight: primary || accent-style ? 600 : 500;
-            color: !enabled ? FogTheme.text-muted
-                : primary ? FogTheme.btn-primary-fg
-                : accent-style ? #ffffff
-                : danger ? FogTheme.err
-                : FogTheme.text;
+            font-weight: 500;
+            color: danger ? FogTheme.st-err : FogTheme.text;
             vertical-alignment: center;
         }
     }
-
-    ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: enabled ? pointer : default;
-        clicked => { root.clicked(); }
-    }
 }
 
-export component FogIconBtn inherits Rectangle {
-    in property <string> glyph;
-    in property <bool> enabled: true;
+// Top-bar compact primary button (.btn-primary-sm: white in matte dark, blue in paper)
+export component CompactPrimaryBtn inherits Rectangle {
+    in property <string> text;
     callback clicked();
 
-    width: 32px;
-    height: 32px;
-    border-radius: 7px;
-    border-width: 1px;
-    border-color: ta.has-hover && enabled ? FogTheme.border-strong : FogTheme.border;
-    background: !enabled ? #181818 : (ta.pressed ? #2c2c2c : (ta.has-hover ? FogTheme.bg-card-hover : FogTheme.bg-card));
-
-    Text {
-        text: glyph;
-        font-size: 13px;
-        font-weight: 600;
-        color: enabled ? FogTheme.text : FogTheme.text-muted;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
+    height: 28px;
+    border-radius: 8px;
+    background: FogTheme.btn-primary-bg;
+    opacity: ta.pressed ? 0.82 : (ta.has-hover ? 0.92 : 1.0);
 
     ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: enabled ? pointer : default;
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-}
-
-export component FogBadge inherits Rectangle {
-    in property <string> text;
-    in property <color> fg: FogTheme.text-sec;
-    in property <color> bg: FogTheme.bg-card;
-
-    height: 22px;
-    border-radius: 5px;
-    background: bg;
-    border-width: 1px;
-    border-color: FogTheme.border;
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: 11px;
+        padding-right: 11px;
         alignment: center;
         Text {
             text: root.text;
-            font-size: 11px;
-            font-weight: 500;
-            color: fg;
+            font-size: 12px;
+            font-weight: 600;
+            color: FogTheme.btn-primary-fg;
             vertical-alignment: center;
         }
     }
 }
 
-export component FogProgressBar inherits Rectangle {
-    in property <float> progress: 0.0; // 0.0 .. 100.0
-    in property <color> fill-color: FogTheme.accent;
+// Square icon button (.nas-icon-btn / .dv-icon-btn)
+export component IconBtn inherits Rectangle {
+    in property <image> icon;
+    in property <bool> enabled: true;
+    in property <bool> round: false;
+    in property <length> btn-size: 30px;
+    callback clicked();
 
-    height: 6px;
-    border-radius: 3px;
-    background: #ffffff14;
-    clip: true;
+    width: btn-size;
+    height: btn-size;
+    border-radius: round ? btn-size / 2 : 8px;
+    background: ta.has-hover && enabled ? FogTheme.bg-card-hover : FogTheme.bg-card;
+    border-width: 1px;
+    border-color: FogTheme.border;
+    opacity: enabled ? 1.0 : 0.4;
 
-    Rectangle {
-        x: 0px;
-        y: 0px;
-        height: 100%;
-        width: parent.width * clamp(root.progress / 100.0, 0.0, 1.0);
-        border-radius: 3px;
-        background: root.fill-color;
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    Image {
+        source: root.icon;
+        width: 15px;
+        height: 15px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: ta.has-hover && enabled ? FogTheme.text : FogTheme.text-sec;
     }
 }
 
-export component RailNavItem inherits Rectangle {
-    in property <string> icon-text;
-    in property <string> label;
-    in property <bool> active: false;
-    in property <int> badge-count: 0;
+// Minimal window control button (.win-btn)
+export component WinCtrlBtn inherits Rectangle {
+    in property <image> icon;
+    in property <bool> is-close: false;
     callback clicked();
 
-    height: 54px;
-    border-radius: 9px;
-    background: active ? FogTheme.accent-soft : (ta.has-hover ? #ffffff0c : transparent);
-    border-width: active ? 1px : 0px;
-    border-color: #2589ff48;
+    width: 30px;
+    height: 26px;
+    border-radius: 6px;
+    background: ta.has-hover
+        ? (is-close ? #dc2626 : FogTheme.bg-card-hover)
+        : transparent;
 
-    VerticalLayout {
-        alignment: center;
-        spacing: 2px;
-        Text {
-            text: icon-text;
-            font-size: 14px;
-            font-weight: 700;
-            color: active ? FogTheme.accent : (ta.has-hover ? FogTheme.text : FogTheme.text-sec);
-            horizontal-alignment: center;
-        }
-        Text {
-            text: label;
-            font-size: 10px;
-            color: active ? FogTheme.text : FogTheme.text-muted;
-            horizontal-alignment: center;
-        }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 
-    if badge-count > 0 : Rectangle {
-        x: parent.width - 20px;
-        y: 4px;
-        min-width: 16px;
+    Image {
+        source: root.icon;
+        width: 13px;
+        height: 13px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: (is-close && ta.has-hover) ? #ffffff : (ta.has-hover ? FogTheme.text : FogTheme.text-sec);
+    }
+}
+
+// Sleek toggle switch (.dt-switch)
+export component FogToggle inherits Rectangle {
+    in property <bool> checked: false;
+    callback toggled(bool);
+
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: checked ? FogTheme.accent : FogTheme.bg-input;
+    border-width: 1px;
+    border-color: checked ? FogTheme.accent : FogTheme.border-strong;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+
+    Rectangle {
+        width: 16px;
         height: 16px;
         border-radius: 8px;
-        background: FogTheme.accent;
+        background: #ffffff;
+        y: 3px;
+        x: checked ? 19px : 3px;
+        animate x { duration: 140ms; easing: ease-out; }
+    }
+}
+
+// Refined monoline file glyph from HomeView.tsx
+export component MinimalFileGlyph inherits Rectangle {
+    in property <string> kind: "other"; // video | image | archive | audio | document | other
+    in property <string> ext: "";
+
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: FogTheme.bg-panel;
+    border-width: 1px;
+    border-color: FogTheme.border;
+
+    Image {
+        width: 16px;
+        height: 16px;
+        x: 9px;
+        y: 9px;
+        source: kind == "video" ? @image-url("icons/file-video.svg") :
+                kind == "image" ? @image-url("icons/file-image.svg") :
+                kind == "archive" ? @image-url("icons/file-archive.svg") :
+                kind == "audio" ? @image-url("icons/file-audio.svg") :
+                @image-url("icons/file-doc.svg");
+        colorize: kind == "video" ? #60a5fa :
+                  kind == "image" ? #f472b6 :
+                  kind == "archive" ? #fbbf24 :
+                  kind == "audio" ? #a78bfa :
+                  FogTheme.text-sec;
+    }
+
+    if ext != "": Rectangle {
+        x: parent.width - self.width + 3px;
+        y: parent.height - self.height + 2px;
+        height: 12px;
+        border-radius: 3px;
+        background: FogTheme.bg-card;
+        border-width: 1px;
+        border-color: FogTheme.border;
         HorizontalLayout {
-            padding-left: 4px;
-            padding-right: 4px;
+            padding-left: 3px;
+            padding-right: 3px;
             Text {
-                text: badge-count > 99 ? "99+" : badge-count;
-                font-size: 9px;
+                text: root.ext;
+                font-size: 7.5px;
                 font-weight: 700;
-                color: #ffffff;
-                horizontal-alignment: center;
+                color: FogTheme.text-muted;
                 vertical-alignment: center;
             }
         }
     }
-
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
 }
 
-export component TitleBarBtn inherits Rectangle {
-    in property <string> glyph;
-    in property <bool> is-close: false;
-    callback clicked();
+// Colorful Drive item icon from DriveIcons.tsx
+export component DriveItemGlyph inherits Image {
+    in property <string> kind: "other"; // folder | video | image | archive | document | audio | other
 
-    width: 38px;
-    height: 30px;
-    border-radius: 6px;
-    background: ta.has-hover ? (is-close ? #ef4444cc : #ffffff18) : transparent;
-
-    Text {
-        text: glyph;
-        font-size: 12px;
-        font-weight: 600;
-        color: ta.has-hover && is-close ? #ffffff : FogTheme.text-sec;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
+    width: 32px;
+    height: 32px;
+    source: kind == "folder" ? @image-url("icons/item-folder.svg") :
+            kind == "video" ? @image-url("icons/item-video.svg") :
+            kind == "image" ? @image-url("icons/item-image.svg") :
+            kind == "archive" ? @image-url("icons/item-archive.svg") :
+            kind == "document" ? @image-url("icons/item-doc.svg") :
+            kind == "audio" ? @image-url("icons/item-audio.svg") :
+            @image-url("icons/item-other.svg");
 }
 
-export component MetricCard inherits Rectangle {
-    in property <string> title;
-    in property <string> value;
-    in property <string> sub;
-    in property <color> value-color: FogTheme.text;
+// Minimalist hardware icon from HomeView.tsx / DevicesView.tsx
+export component DeviceGlyph inherits Rectangle {
+    in property <string> kind: "windows"; // nas | macos | windows | linux
+    in property <length> box-size: 32px;
 
-    height: 76px;
-    border-radius: 10px;
-    background: FogTheme.bg-card;
+    width: box-size;
+    height: box-size;
+    border-radius: 9px;
+    background: FogTheme.bg-panel;
     border-width: 1px;
     border-color: FogTheme.border;
 
-    VerticalLayout {
-        padding: 12px;
-        spacing: 4px;
-        alignment: center;
-        Text {
-            text: title;
-            font-size: 11px;
-            color: FogTheme.text-muted;
-        }
-        Text {
-            text: value;
-            font-size: 18px;
-            font-weight: 700;
-            color: value-color;
-        }
-        if sub != "" : Text {
-            text: sub;
-            font-size: 10px;
-            color: FogTheme.text-sec;
-            overflow: elide;
-        }
+    Image {
+        width: box-size * 0.52;
+        height: box-size * 0.52;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: kind == "nas" ? @image-url("icons/nas.svg") :
+                kind == "macos" ? @image-url("icons/dev-mac.svg") :
+                @image-url("icons/dev-win.svg");
+        colorize: kind == "nas" ? FogTheme.accent : FogTheme.text-sec;
     }
 }

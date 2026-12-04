@@ -7,15 +7,40 @@ pub fn format_bytes(bytes: u64) -> String {
     const TIB: f64 = GIB * 1024.0;
     let b = bytes as f64;
     if b >= TIB {
-        format!("{:.2} TiB", b / TIB)
+        format!("{:.2} TB", b / TIB)
     } else if b >= GIB {
-        format!("{:.2} GiB", b / GIB)
+        format!("{:.2} GB", b / GIB)
     } else if b >= MIB {
-        format!("{:.2} MiB", b / MIB)
+        format!("{:.2} MB", b / MIB)
     } else if b >= KIB {
-        format!("{:.1} KiB", b / KIB)
+        format!("{:.1} KB", b / KIB)
     } else {
         format!("{bytes} B")
+    }
+}
+
+pub fn format_storage_gb(gb: Option<f64>) -> String {
+    let Some(v) = gb else {
+        return "--".into();
+    };
+    if !v.is_finite() {
+        return "--".into();
+    }
+    if v >= 1024.0 {
+        format!("{:.2} TB", v / 1024.0)
+    } else {
+        format!("{} GB", v.round() as i64)
+    }
+}
+
+pub fn format_capacity_compact(gb: f64) -> String {
+    if !gb.is_finite() {
+        return "--".into();
+    }
+    if gb >= 1024.0 {
+        format!("{:.1}T", gb / 1024.0)
+    } else {
+        format!("{}G", gb.round() as i64)
     }
 }
 
@@ -31,7 +56,7 @@ pub fn format_speed_mbps(mbps: f64) -> String {
 
 pub fn format_eta(eta_sec: Option<f64>) -> String {
     let Some(s) = eta_sec else {
-        return "估算中...".into();
+        return "估算中…".into();
     };
     if !s.is_finite() || s <= 0.0 {
         return "即将完成".into();
@@ -41,11 +66,11 @@ pub fn format_eta(eta_sec: Option<f64>) -> String {
     let m = (total % 3600) / 60;
     let sec = total % 60;
     if h > 0 {
-        format!("剩余 {h}h {m:02}m {sec:02}s")
+        format!("{h}h {m:02}m {sec:02}s")
     } else if m > 0 {
-        format!("剩余 {m}m {sec:02}s")
+        format!("{m}m {sec:02}s")
     } else {
-        format!("剩余 {sec}s")
+        format!("{sec}s")
     }
 }
 
@@ -54,32 +79,77 @@ pub fn format_timestamp_short(raw: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    // Trim ISO-8601 "2026-12-04T16:12:00.123Z" -> "2026-12-04 16:12"
     if trimmed.len() >= 16 && trimmed.as_bytes()[10] == b'T' {
         return format!("{} {}", &trimmed[..10], &trimmed[11..16]);
     }
     trimmed.chars().take(19).collect()
 }
 
-pub fn nas_entry_glyph(kind: &str, name: &str) -> &'static str {
-    match kind {
-        "volume" => "卷",
-        "dir" => "夹",
-        _ => {
-            let ext = Path::new(name)
-                .extension()
-                .and_then(|s| s.to_str())
-                .map(|s| s.to_ascii_lowercase())
-                .unwrap_or_default();
-            match ext.as_str() {
-                "heic" | "heif" | "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp" => "图",
-                "mp4" | "mkv" | "mov" | "avi" | "webm" | "ts" | "flv" => "视",
-                "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" => "音",
-                "zip" | "7z" | "rar" | "tar" | "gz" | "xz" => "包",
-                "pdf" | "doc" | "docx" | "xls" | "xlsx" | "md" | "txt" => "文",
-                _ => "档",
-            }
+pub fn format_clock_hm(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 19 && trimmed.as_bytes()[10] == b'T' {
+        return trimmed[11..19].to_string();
+    }
+    trimmed.chars().take(8).collect()
+}
+
+pub fn infer_visual_kind(file_name: &str, is_folder: bool) -> &'static str {
+    if is_folder {
+        return "folder";
+    }
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "iso" | "dmg" | "bin" => {
+            "archive"
         }
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "flv" | "m4v" | "ts" | "wmv" => "video",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "heic" | "heif" | "avif"
+        | "raw" | "cr2" | "nef" | "dng" => "image",
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "md" | "txt" | "rtf" | "csv"
+        | "tsx" | "js" | "py" | "rs" | "json" | "yaml" | "yml" | "toml" => "document",
+        "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" => "audio",
+        _ => "other",
+    }
+}
+
+pub fn file_ext_short(file_name: &str) -> String {
+    Path::new(file_name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.chars().take(4).collect::<String>().to_ascii_uppercase())
+        .unwrap_or_default()
+}
+
+pub fn device_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "nas" => "私有 NAS",
+        "macos" => "macOS",
+        "windows" => "Windows",
+        _ => "Linux",
+    }
+}
+
+pub fn greeting_text() -> &'static str {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    // Local CST (+8) approximation for friendly greeting; matches Windows China locale.
+    let hour = ((secs / 3600) + 8) % 24;
+    if hour < 6 {
+        "夜深了，工作台已就绪"
+    } else if hour < 12 {
+        "早上好，工作台已就绪"
+    } else if hour < 14 {
+        "中午好，工作台已就绪"
+    } else if hour < 18 {
+        "下午好，工作台已就绪"
+    } else {
+        "晚上好，工作台已就绪"
     }
 }
 
@@ -173,10 +243,16 @@ mod tests {
     #[test]
     fn format_helpers_produce_readable_strings() {
         assert_eq!(format_bytes(0), "0 B");
-        assert_eq!(format_bytes(1536), "1.5 KiB");
-        assert_eq!(format_bytes(15 * 1024 * 1024), "15.00 MiB");
+        assert_eq!(format_bytes(1536), "1.5 KB");
+        assert_eq!(format_bytes(15 * 1024 * 1024), "15.00 MB");
         assert_eq!(format_speed_mbps(105.42), "105.4 Mbps");
-        assert_eq!(format_eta(Some(125.0)), "剩余 2m 05s");
-        assert_eq!(format_timestamp_short("2026-12-04T16:12:33Z"), "2026-12-04 16:12");
+        assert_eq!(format_eta(Some(125.0)), "2m 05s");
+        assert_eq!(
+            format_timestamp_short("2026-12-04T16:12:33Z"),
+            "2026-12-04 16:12"
+        );
+        assert_eq!(format_storage_gb(Some(2048.0)), "2.00 TB");
+        assert_eq!(infer_visual_kind("photo.HEIC", false), "image");
+        assert_eq!(infer_visual_kind("clip.mp4", false), "video");
     }
 }

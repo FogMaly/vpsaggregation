@@ -1,208 +1,210 @@
 import { Slider } from "std-widgets.slint";
 import { FogTheme } from "theme.slint";
-import { FogButton, FogBadge } from "components.slint";
+import { IconBtn, PillBtnOutline, PillBtnPrimary } from "components.slint";
 
-// Native In-App Media Preview Modal:
-//   - Images (HEIC/HEIF/AVIF/JPG/PNG/WebP) via bundled LGPL libheif + Rust image crate
-//   - Video/Audio (MP4/MKV/MOV/MP3/FLAC) via bundled LGPL libmpv (zero HWND overlap)
-export component MediaPreviewModal inherits Rectangle {
+export component PreviewModal inherits Rectangle {
     in property <bool> open: false;
-    in property <string> mode: "none";     // "image" | "video" | "error"
+    in property <string> mode: "image"; // "image" | "video" | "error"
     in property <string> title: "";
     in property <string> subtitle: "";
     in property <string> error-text: "";
 
-    // Image state
     in property <image> preview-image;
     in property <bool> has-image: false;
-    in-out property <bool> fit-contain: true;
 
-    // Video state
     in property <image> video-frame;
     in property <bool> video-has-frame: false;
     in property <bool> video-playing: false;
     in property <bool> video-muted: false;
     in property <float> video-pos: 0.0;
     in property <float> video-duration: 0.0;
-    in-out property <float> video-volume: 70.0;
+    in property <float> video-volume: 85.0;
     in property <string> video-time-text: "00:00 / 00:00";
     in property <string> video-telemetry: "";
 
     callback close();
-    callback open-another();
-    callback video-toggle-play();
-    callback video-seek(float);
-    callback video-set-volume(float);
-    callback video-toggle-mute();
-    callback video-viewport-resized(int, int);
+    callback toggle-play();
+    callback seek(float);
+    callback set-volume(float);
+    callback toggle-mute();
 
-    if open : Rectangle {
-        width: 100%;
-        height: 100%;
-        background: #000000cc;
+    visible: root.open;
+    background: #000000b8;
 
-        // Backdrop click closes modal (and releases libmpv cleanly!)
-        TouchArea {
-            clicked => { root.close(); }
-        }
+    TouchArea {
+        clicked => { root.close(); }
+    }
 
-        Rectangle {
-            width: parent.width - 80px;
-            height: parent.height - 80px;
-            x: 40px;
-            y: 40px;
-            border-radius: 12px;
-            background: FogTheme.bg-panel;
-            border-width: 1px;
-            border-color: FogTheme.border-strong;
-            clip: true;
+    Rectangle {
+        x: max(28px, (parent.width - self.width) / 2);
+        y: max(28px, (parent.height - self.height) / 2);
+        width: min(1040px, parent.width - 56px);
+        height: min(720px, parent.height - 56px);
+        border-radius: 16px;
+        background: FogTheme.bg-panel;
+        border-width: 1px;
+        border-color: FogTheme.border-strong;
+        clip: true;
 
-            // Block click-through inside dialog
-            TouchArea {}
+        TouchArea {}
 
-            VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
+        VerticalLayout {
+            spacing: 0px;
 
-                // Header
+            // Header
+            Rectangle {
+                height: 52px;
+                background: FogTheme.bg-bar;
                 HorizontalLayout {
-                    alignment: space-between;
+                    padding-left: 18px;
+                    padding-right: 14px;
+                    spacing: 12px;
+
                     VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
                         spacing: 2px;
                         Text {
                             text: root.title;
-                            font-size: 15px;
-                            font-weight: 700;
+                            font-size: 13.5px;
+                            font-weight: 600;
                             color: FogTheme.text;
                             overflow: elide;
                         }
                         Text {
-                            text: root.mode == "video" && root.video-telemetry != "" ? root.video-telemetry : root.subtitle;
+                            text: root.subtitle;
                             font-size: 11px;
-                            color: FogTheme.text-sec;
+                            color: FogTheme.text-muted;
                             overflow: elide;
                         }
                     }
 
-                    HorizontalLayout {
-                        spacing: 8px;
-                        if root.mode == "image" : FogButton {
-                            label: root.fit-contain ? "完整显示" : "铺满裁剪";
-                            clicked => { root.fit-contain = !root.fit-contain; }
-                        }
-                        FogButton {
-                            label: "打开本地文件";
-                            clicked => { root.open-another(); }
-                        }
-                        FogButton {
-                            label: "关闭 (释放资源)";
-                            primary: true;
+                    VerticalLayout {
+                        alignment: center;
+                        IconBtn {
+                            icon: @image-url("icons/win-close.svg");
                             clicked => { root.close(); }
                         }
                     }
                 }
+                Rectangle { y: parent.height - 1px; width: 100%; height: 1px; background: FogTheme.border; }
+            }
 
-                // Media Canvas
-                Rectangle {
-                    vertical-stretch: 1;
-                    border-radius: 8px;
-                    background: #070707;
-                    border-width: 1px;
-                    border-color: FogTheme.border;
-                    clip: true;
+            // Stage
+            Rectangle {
+                vertical-stretch: 1;
+                background: #08090c;
+                clip: true;
 
-                    changed width => {
-                        if (root.mode == "video") {
-                            root.video-viewport-resized(round(self.width / 1px), round(self.height / 1px));
-                        }
-                    }
-                    changed height => {
-                        if (root.mode == "video") {
-                            root.video-viewport-resized(round(self.width / 1px), round(self.height / 1px));
-                        }
-                    }
-
-                    if root.mode == "image" && root.has-image : Image {
-                        width: 100%;
-                        height: 100%;
-                        source: root.preview-image;
-                        image-fit: root.fit-contain ? contain : cover;
-                    }
-
-                    if root.mode == "video" && root.video-has-frame : Image {
-                        width: 100%;
-                        height: 100%;
-                        source: root.video-frame;
-                        image-fit: contain;
-                    }
-
-                    if (root.mode == "error") || (root.mode == "image" && !root.has-image) || (root.mode == "video" && !root.video-has-frame) : VerticalLayout {
-                        alignment: center;
-                        spacing: 6px;
-                        Text {
-                            text: root.error-text != "" ? root.error-text : "正在解码加载...";
-                            font-size: 13px;
-                            color: root.error-text != "" ? FogTheme.err : FogTheme.text-muted;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-                    }
+                if root.mode == "error": Text {
+                    text: root.error-text;
+                    font-size: 13px;
+                    color: FogTheme.st-err;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
                 }
 
-                // Video Transport Bar (only in video mode)
-                if root.mode == "video" : Rectangle {
-                    height: 54px;
-                    border-radius: 8px;
-                    background: FogTheme.bg-card;
-                    border-width: 1px;
-                    border-color: FogTheme.border;
+                if root.mode == "image" && root.has-image: Image {
+                    width: parent.width - 28px;
+                    height: parent.height - 28px;
+                    x: 14px;
+                    y: 14px;
+                    source: root.preview-image;
+                    image-fit: contain;
+                }
+
+                if root.mode == "image" && !root.has-image: Text {
+                    text: "正在通过自编译 LGPL libheif 解码预览…";
+                    font-size: 13px;
+                    color: #9ca3af;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                if root.mode == "video" && root.video-has-frame: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.video-frame;
+                    image-fit: contain;
+                }
+
+                if root.mode == "video" && !root.video-has-frame: Text {
+                    text: root.error-text != "" ? root.error-text : "正在启动自编译 LGPL libmpv 引擎…";
+                    font-size: 13px;
+                    color: root.error-text != "" ? FogTheme.st-err : #9ca3af;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Video controls
+            if root.mode == "video": Rectangle {
+                height: 76px;
+                background: FogTheme.bg-bar;
+                Rectangle { y: 0px; width: 100%; height: 1px; background: FogTheme.border; }
+
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 6px;
+                    padding-bottom: 8px;
+                    spacing: 4px;
 
                     HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
+                        spacing: 10px;
+                        Slider {
+                            horizontal-stretch: 1;
+                            minimum: 0;
+                            maximum: max(1, root.video-duration);
+                            value: root.video-pos;
+                            changed(v) => { root.seek(v); }
+                        }
+                        Text {
+                            text: root.video-time-text;
+                            font-size: 11.5px;
+                            color: FogTheme.text-sec;
+                            vertical-alignment: center;
+                            width: 96px;
+                            horizontal-alignment: right;
+                        }
+                    }
+
+                    HorizontalLayout {
                         spacing: 10px;
                         alignment: space-between;
 
-                        FogButton {
-                            y: (parent.height - self.height) / 2;
-                            label: root.video-playing ? "⏸ 暂停" : "▶ 播放";
-                            primary: true;
-                            clicked => { root.video-toggle-play(); }
-                        }
-
                         HorizontalLayout {
-                            horizontal-stretch: 1;
                             spacing: 8px;
+                            PillBtnPrimary {
+                                text: root.video-playing ? "暂停" : "播放";
+                                clicked => { root.toggle-play(); }
+                            }
+                            PillBtnOutline {
+                                text: root.video-muted ? "取消静音" : "静音";
+                                clicked => { root.toggle-mute(); }
+                            }
                             Text {
-                                text: root.video-time-text;
-                                width: 92px;
-                                font-size: 12px;
-                                color: FogTheme.text-sec;
+                                text: "音量";
+                                font-size: 11.5px;
+                                color: FogTheme.text-muted;
                                 vertical-alignment: center;
                             }
                             Slider {
-                                horizontal-stretch: 1;
-                                minimum: 0.0;
-                                maximum: root.video-duration > 0.1 ? root.video-duration : 1.0;
-                                value: root.video-pos;
-                                released(val) => { root.video-seek(val); }
+                                width: 92px;
+                                minimum: 0;
+                                maximum: 100;
+                                value: root.video-volume;
+                                changed(v) => { root.set-volume(v); }
                             }
                         }
 
-                        HorizontalLayout {
-                            spacing: 6px;
-                            FogButton {
-                                y: (parent.height - self.height) / 2;
-                                label: root.video-muted ? "🔇" : "🔊";
-                                clicked => { root.video-toggle-mute(); }
-                            }
-                            Slider {
-                                width: 90px;
-                                minimum: 0.0;
-                                maximum: 100.0;
-                                value <=> root.video-volume;
-                                changed(val) => { root.video-set-volume(val); }
-                            }
+                        Text {
+                            text: root.video-telemetry;
+                            font-size: 11px;
+                            color: FogTheme.text-muted;
+                            vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
                 }
