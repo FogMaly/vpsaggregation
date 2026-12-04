@@ -709,6 +709,8 @@ async def create_client_transfer_job(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="source_relay_v2_offline")
     if not relay_v2_store.consumer_online(dst_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="target_relay_v2_offline")
+    if relay_v2_store.consumer_paused(dst_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="target_receive_paused")
 
     inferred_name = (file_name or posixpath.basename(clean_path.replace("\\", "/")) or "transfer.bin").strip()
     job = relay_v2_store.create_fetch(
@@ -791,6 +793,8 @@ def _register_routes(target_router: APIRouter) -> None:
                     )
             if not relay_v2_store.consumer_online(target_node_id):
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="target_relay_v2_offline")
+            if relay_v2_store.consumer_paused(target_node_id):
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="target_receive_paused")
             r2_session = await _open_relay_v2_session(
                 session,
                 file_name=payload.file_name,
@@ -929,6 +933,9 @@ def _register_routes(target_router: APIRouter) -> None:
         if not relay_v2_store.consumer_online(fetch.requester_node_id):
             relay_v2_store.fail_fetch(fetch_id, "target_relay_v2_offline")
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="target_relay_v2_offline")
+        if relay_v2_store.consumer_paused(fetch.requester_node_id):
+            relay_v2_store.fail_fetch(fetch_id, "target_receive_paused")
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="target_receive_paused")
 
         effective_size = int(payload.size_bytes or fetch.size_bytes or 0)
         if effective_size <= 0:
@@ -1013,6 +1020,7 @@ def _register_routes(target_router: APIRouter) -> None:
         consumer_id: str = Query(..., min_length=1, max_length=64),
         worker_id: str = Query(..., min_length=1, max_length=128),
         limit: int = Query(default=64, ge=0, le=1000),
+        paused: Optional[bool] = Query(default=None),
         principal: TransferRoutePrincipal = Depends(
             require_admin_or_direct_node(PERMISSION_TRANSFER_READ)
         ),
@@ -1024,8 +1032,8 @@ def _register_routes(target_router: APIRouter) -> None:
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Client may only claim its own relay-v2 sessions",
                 )
-        relay_v2_store.note_consumer_poll(consumer_id)
-        if limit == 0:
+        relay_v2_store.note_consumer_poll(consumer_id, paused=paused)
+        if limit == 0 or paused is True:
             return []
         claimed = relay_v2_store.claim_pending_for_consumer(
             consumer_id,

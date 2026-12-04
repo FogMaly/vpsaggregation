@@ -458,16 +458,27 @@ pub struct RelayV2ChunksReadyResponse {
     pub chunks: Vec<RelayV2ReadyChunk>,
 }
 
-/// Requester's view of a fetch: `POST /desktop/relay-v2/fetch`, `GET /desktop/relay-v2/fetch/{id}`.
+/// Requester/initiator's view of a D7 client-to-client transfer:
+/// `POST /api/relay-v2/transfers`, `GET /api/relay-v2/transfers/{id}` (and legacy `/fetch` alias).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RelayV2FetchStatus {
     pub fetch_id: String,
+    #[serde(default)]
+    pub transfer_job_id: Option<String>,
     /// queued | claimed | sending | landed | failed
     pub status: String,
+    #[serde(default)]
     pub content_hash: String,
+    #[serde(default)]
     pub size_bytes: u64,
+    #[serde(default)]
     pub file_name: String,
+    #[serde(default)]
     pub source_node_id: String,
+    #[serde(default)]
+    pub target_node_id: Option<String>,
+    #[serde(default)]
+    pub target_folder: Option<String>,
     #[serde(default)]
     pub transfer_id: Option<String>,
     #[serde(default)]
@@ -476,16 +487,96 @@ pub struct RelayV2FetchStatus {
     pub error: Option<String>,
 }
 
-/// A fetch the storage device should push: `GET /desktop/relay-v2/fetch-pending`.
+/// A client-to-client transfer job this source client should push:
+/// `GET /api/relay-v2/send-pending` (and legacy `GET /api/desktop/relay-v2/fetch-pending`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RelayV2FetchJob {
     pub fetch_id: String,
+    #[serde(default)]
+    pub transfer_job_id: Option<String>,
+    #[serde(default)]
     pub content_hash: String,
+    #[serde(default)]
     pub size_bytes: u64,
+    #[serde(default)]
     pub file_name: String,
-    /// Where the storage device recorded the verified landing.
+    /// Local path on the source client to stream into the relay fabric.
     pub source_path: String,
     pub requester_node_id: String,
+    #[serde(default)]
+    pub target_node_id: Option<String>,
+    #[serde(default)]
+    pub target_folder: Option<String>,
+}
+
+/// Platform -> client command item (`GET /api/clients/self/commands/next`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientCommandItem {
+    pub id: String,
+    pub node_id: String,
+    pub kind: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+    pub status: String,
+    #[serde(default)]
+    pub created_by: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub claimed_at: Option<String>,
+    #[serde(default)]
+    pub finished_at: Option<String>,
+    #[serde(default)]
+    pub result: Option<serde_json::Value>,
+}
+
+/// Client execution result for a claimed command (`POST /api/clients/self/commands/{id}/result`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientCommandResultRequest {
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Client-initiated D7 transfer (`POST /api/clients/self/transfers`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientTransferCreateRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_node_id: Option<String>,
+    pub target_node_id: String,
+    pub source_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_folder: Option<String>,
+}
+
+/// Client-initiated relay drain/undrain (`POST /api/clients/self/relay-actions`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientRelayActionRequest {
+    pub relay_id: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientRelayActionResponse {
+    pub relay_id: String,
+    pub action: String,
+    pub relay_drained: bool,
+    #[serde(default)]
+    pub relay_drained_at: Option<String>,
+    #[serde(default)]
+    pub relay_drain_reason: Option<String>,
+    #[serde(default)]
+    pub relay_drained_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

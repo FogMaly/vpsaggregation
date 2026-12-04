@@ -7,7 +7,6 @@ from __future__ import annotations
 import uvicorn
 
 from app.api import create_app
-from app.api.routes.agent_distribution import freeze_agent_bundle
 from app.core.cache import CacheClient
 from app.core.config import settings, validate_runtime_security
 from app.core.db import close_db, prepare_database
@@ -25,7 +24,6 @@ worker_manager = (
 async def startup():
     """Initialize persistent dependencies and managed background workers."""
     validate_runtime_security()
-    freeze_agent_bundle()
     await prepare_database()
     app.state.worker_manager = worker_manager
     if worker_manager is not None:

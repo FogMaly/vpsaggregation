@@ -16,35 +16,62 @@ const GET_HARD_CEILING_SECS: u64 = 600;
 
 /// Machine-wide shared download pool: bounds total concurrent chunk GETs AND per-provider
 /// concurrent GETs across ALL sessions running concurrently inside one consumer process.
+/// Supports runtime `set_cap()` updates from D8 `set_limits` commands.
 pub struct RelayV2RecvPool {
-    pub global_lanes: Arc<tokio::sync::Semaphore>,
+    cap: std::sync::atomic::AtomicUsize,
+    active_global: Mutex<usize>,
     active_per_provider: Mutex<HashMap<String, usize>>,
 }
 
 struct ProviderLaneGuard {
     pool: Arc<RelayV2RecvPool>,
     provider_id: String,
-    _global_permit: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl Drop for ProviderLaneGuard {
     fn drop(&mut self) {
-        let mut map = self.pool.active_per_provider.lock().unwrap();
-        if let Some(cnt) = map.get_mut(&self.provider_id) {
-            *cnt = cnt.saturating_sub(1);
-            if *cnt == 0 {
-                map.remove(&self.provider_id);
+        {
+            let mut map = self.pool.active_per_provider.lock().unwrap();
+            if let Some(cnt) = map.get_mut(&self.provider_id) {
+                *cnt = cnt.saturating_sub(1);
+                if *cnt == 0 {
+                    map.remove(&self.provider_id);
+                }
             }
         }
+        let mut g = self.pool.active_global.lock().unwrap();
+        *g = g.saturating_sub(1);
     }
 }
 
 impl RelayV2RecvPool {
     pub fn new(max_lanes: usize) -> Arc<Self> {
         Arc::new(Self {
-            global_lanes: Arc::new(tokio::sync::Semaphore::new(max_lanes.max(1))),
+            cap: std::sync::atomic::AtomicUsize::new(max_lanes.max(1)),
+            active_global: Mutex::new(0),
             active_per_provider: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub fn set_cap(&self, max_lanes: usize) {
+        self.cap
+            .store(max_lanes.max(1), std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn cap(&self) -> usize {
+        self.cap.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn active_total(&self) -> usize {
+        *self.active_global.lock().unwrap()
+    }
+
+    pub fn available_lanes(&self) -> usize {
+        self.cap().saturating_sub(self.active_total())
+    }
+
+    pub fn active_per_provider_snapshot(&self) -> HashMap<String, usize> {
+        self.active_per_provider.lock().unwrap().clone()
     }
 
     fn active_for(&self, provider_id: &str) -> usize {
@@ -57,20 +84,22 @@ impl RelayV2RecvPool {
     }
 
     fn try_acquire(self: &Arc<Self>, provider_id: &str, provider_cap: usize) -> Option<ProviderLaneGuard> {
-        let permit = Arc::clone(&self.global_lanes).try_acquire_owned().ok()?;
+        let mut g = self.active_global.lock().unwrap();
+        if *g >= self.cap() {
+            return None;
+        }
         let mut map = self.active_per_provider.lock().unwrap();
         let cur = map.get(provider_id).copied().unwrap_or(0);
         if cur >= provider_cap.max(1) {
-            drop(map);
-            drop(permit);
             return None;
         }
+        *g += 1;
         map.insert(provider_id.to_string(), cur + 1);
         drop(map);
+        drop(g);
         Some(ProviderLaneGuard {
             pool: Arc::clone(self),
             provider_id: provider_id.to_string(),
-            _global_permit: permit,
         })
     }
 }
@@ -1061,7 +1090,7 @@ async fn execute_dynamic_relay_v2_session(
             };
             let cap = prov_caps.get(&pid).copied().unwrap_or(4);
             let Some(lane_guard) = recv_pool.try_acquire(&pid, cap) else {
-                if recv_pool.global_lanes.available_permits() == 0 {
+                if recv_pool.available_lanes() == 0 {
                     break;
                 }
                 continue;
@@ -1102,7 +1131,7 @@ async fn execute_dynamic_relay_v2_session(
         }
 
         // 1b. Hedged tail-racing on mirrored chunks whenever spare lanes exist
-        if recv_pool.global_lanes.available_permits() > 0 {
+        if recv_pool.available_lanes() > 0 {
             let raceable: Vec<(u32, String)> = in_flight
                 .iter()
                 .filter_map(|(&idx, running)| {
@@ -1137,7 +1166,7 @@ async fn execute_dynamic_relay_v2_session(
                 };
                 let cap = prov_caps.get(&pid).copied().unwrap_or(4);
                 let Some(lane_guard) = recv_pool.try_acquire(&pid, cap) else {
-                    if recv_pool.global_lanes.available_permits() == 0 {
+                    if recv_pool.available_lanes() == 0 {
                         break;
                     }
                     continue;
@@ -1801,5 +1830,17 @@ mod tests {
         assert!(pool.try_acquire("p1", 2).is_some());
         drop(g2);
         assert_eq!(pool.active_for("p1"), 0);
+
+        // Runtime cap shrink & grow via set_limits
+        pool.set_cap(1);
+        assert_eq!(pool.cap(), 1);
+        let g4 = pool.try_acquire("p1", 4).unwrap();
+        assert!(pool.try_acquire("p2", 4).is_none());
+        pool.set_cap(2);
+        let g5 = pool.try_acquire("p2", 4).unwrap();
+        assert_eq!(pool.active_total(), 2);
+        drop(g4);
+        drop(g5);
+        assert_eq!(pool.active_total(), 0);
     }
 }

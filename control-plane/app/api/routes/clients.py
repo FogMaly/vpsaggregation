@@ -275,6 +275,7 @@ async def list_clients(
                 "tags": node.tags,
                 "heartbeat_online": hb_online,
                 "consumer_online": relay_v2_store.consumer_online(node.node_id, now=now),
+                "receive_paused": relay_v2_store.consumer_paused(node.node_id),
                 "command_poller_online": client_command_hub.poller_online(node.node_id, now=now),
                 "last_heartbeat_at": node.last_heartbeat_at.isoformat() + "Z" if node.last_heartbeat_at else None,
                 "last_consumer_poll_at": consumer_last.isoformat() + "Z" if consumer_last else None,

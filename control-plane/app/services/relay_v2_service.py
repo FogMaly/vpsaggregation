@@ -414,6 +414,7 @@ class RelayV2SessionStore:
         self._lock = threading.RLock()
         self._sessions: dict[str, RelayV2Session] = {}
         self._consumer_seen: dict[str, datetime] = {}
+        self._consumer_paused: dict[str, bool] = {}
         self._fetches: dict[str, RelayV2Fetch] = {}
         self._provider_perf: dict[str, ProviderPerfSample] = {}
 
@@ -504,9 +505,21 @@ class RelayV2SessionStore:
                 for pid, s in self._provider_perf.items()
             }
 
-    def note_consumer_poll(self, consumer_id: str, now: Optional[datetime] = None) -> None:
+    def note_consumer_poll(
+        self,
+        consumer_id: str,
+        now: Optional[datetime] = None,
+        *,
+        paused: Optional[bool] = None,
+    ) -> None:
         with self._lock:
             self._consumer_seen[consumer_id] = now or datetime.utcnow()
+            if paused is not None:
+                self._consumer_paused[consumer_id] = bool(paused)
+
+    def consumer_paused(self, consumer_id: str) -> bool:
+        with self._lock:
+            return bool(self._consumer_paused.get(consumer_id, False))
 
     def consumer_last_seen(self, consumer_id: str) -> Optional[datetime]:
         with self._lock:
@@ -941,6 +954,7 @@ class RelayV2SessionStore:
         with self._lock:
             self._sessions.clear()
             self._consumer_seen.clear()
+            self._consumer_paused.clear()
             self._fetches.clear()
             self._provider_perf.clear()
 

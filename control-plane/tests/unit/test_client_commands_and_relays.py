@@ -379,3 +379,59 @@ async def test_client_self_transfers_end_to_end(mutual_env) -> None:
     final = await client.get(f"/api/clients/self/transfers/{jid}", headers=nas_h)
     assert final.status_code == 200
     assert final.json()["status"] == "landed"
+
+
+@pytest.mark.asyncio
+async def test_paused_client_refuses_new_sessions_until_resumed(mutual_env) -> None:
+    client, tokens, _ = mutual_env
+    admin_h = {"X-API-Key": ADMIN_KEY}
+    nas_h = {"X-Node-Token": tokens[NAS_A]}
+    b_h = {"X-Node-Token": tokens[CLIENT_B]}
+
+    await client.get("/api/relay-v2/send-pending", headers=nas_h, params={"consumer_id": NAS_A, "limit": 0})
+    # CLIENT_B reports paused=true while staying online
+    p_resp = await client.get(
+        "/api/relay-v2/pending",
+        headers=b_h,
+        params={"consumer_id": CLIENT_B, "worker_id": "b:1", "limit": 0, "paused": "true"},
+    )
+    assert p_resp.status_code == 200 and p_resp.json() == []
+
+    # Clients list reflects receive_paused=True
+    clients_list = (await client.get("/api/clients", headers=admin_h)).json()["clients"]
+    b_entry = next(c for c in clients_list if c["node_id"] == CLIENT_B)
+    assert b_entry["consumer_online"] is True
+    assert b_entry["receive_paused"] is True
+
+    # New D7 transfer or relay-v2 init toward paused CLIENT_B is rejected with 409 target_receive_paused
+    refused_tr = await client.post(
+        "/api/relay-v2/transfers",
+        headers=admin_h,
+        json={"source_node_id": NAS_A, "target_node_id": CLIENT_B, "source_path": "/vol/x.bin"},
+    )
+    assert refused_tr.status_code == 409 and refused_tr.json()["detail"] == "target_receive_paused"
+
+    refused_init = await client.post(
+        "/api/relay-v2/init",
+        headers=nas_h,
+        json={
+            "file_name": "x.bin",
+            "size_bytes": 1024 * 1024,
+            "content_hash": "sha256:" + hashlib.sha256(b"paused").hexdigest(),
+            "target_node_id": CLIENT_B,
+        },
+    )
+    assert refused_init.status_code == 409 and refused_init.json()["detail"] == "target_receive_paused"
+
+    # CLIENT_B resumes -> new transfer succeeds immediately
+    await client.get(
+        "/api/relay-v2/pending",
+        headers=b_h,
+        params={"consumer_id": CLIENT_B, "worker_id": "b:1", "limit": 0, "paused": "false"},
+    )
+    ok_tr = await client.post(
+        "/api/relay-v2/transfers",
+        headers=admin_h,
+        json={"source_node_id": NAS_A, "target_node_id": CLIENT_B, "source_path": "/vol/x.bin"},
+    )
+    assert ok_tr.status_code == 201, ok_tr.text

@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -29,7 +29,7 @@ use fognas_proto::schema::{
 };
 use futures_util::Stream;
 use reqwest::{Body, Client, StatusCode};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{mpsc, Notify};
 
 use crate::control::ControlClient;
 
@@ -53,17 +53,65 @@ const PUT_STREAM_SLICE_BYTES: usize = 64 * 1024;
 const DEFAULT_SEND_GLOBAL_LANES: usize = 16;
 
 /// Machine-wide shared upload pool: bounds total concurrent chunk PUTs across ALL files
-/// running inside one sender process (so 2 or 10 concurrent files share one uplink pool
-/// instead of multiplying streams and drowning the line).
+/// running inside one sender process, supporting runtime `set_cap()` changes via D8 `set_limits`.
 pub struct RelayV2SendPool {
-    pub global_lanes: Arc<Semaphore>,
+    cap: AtomicUsize,
+    active: Mutex<usize>,
+    notify: Notify,
+}
+
+pub struct SendLaneGuard {
+    pool: Arc<RelayV2SendPool>,
+}
+
+impl Drop for SendLaneGuard {
+    fn drop(&mut self) {
+        {
+            let mut active = self.pool.active.lock().unwrap();
+            *active = active.saturating_sub(1);
+        }
+        self.pool.notify.notify_one();
+    }
 }
 
 impl RelayV2SendPool {
     pub fn new(max_lanes: usize) -> Arc<Self> {
         Arc::new(Self {
-            global_lanes: Arc::new(Semaphore::new(max_lanes.max(1))),
+            cap: AtomicUsize::new(max_lanes.max(1)),
+            active: Mutex::new(0),
+            notify: Notify::new(),
         })
+    }
+
+    pub fn set_cap(&self, max_lanes: usize) {
+        self.cap.store(max_lanes.max(1), Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    pub fn cap(&self) -> usize {
+        self.cap.load(Ordering::Acquire)
+    }
+
+    pub fn active_total(&self) -> usize {
+        *self.active.lock().unwrap()
+    }
+
+    pub async fn acquire(self: &Arc<Self>) -> SendLaneGuard {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let mut active = self.active.lock().unwrap();
+                if *active < self.cap() {
+                    *active += 1;
+                    return SendLaneGuard {
+                        pool: Arc::clone(self),
+                    };
+                }
+            }
+            notified.await;
+        }
     }
 }
 
@@ -599,13 +647,13 @@ async fn push_relay_v2_dynamic(
     let started = Instant::now();
     // Always enforce ONE bounded machine-wide lane pool (shared across all files when provided)
     // so multiple concurrent uploads never multiply streams and drown the uplink.
-    let global_sem = match shared_pool {
-        Some(pool) => Arc::clone(&pool.global_lanes),
-        None => Arc::new(Semaphore::new(if chunk_concurrency == 0 {
+    let send_pool = match shared_pool {
+        Some(pool) => pool,
+        None => RelayV2SendPool::new(if chunk_concurrency == 0 {
             DEFAULT_SEND_GLOBAL_LANES
         } else {
             chunk_concurrency
-        })),
+        }),
     };
     let done_counter = Arc::new(AtomicU64::new(0));
     let mut worker_handles = Vec::new();
@@ -617,7 +665,7 @@ async fn push_relay_v2_dynamic(
             let put_tmpl = prov.put_url_template.clone();
             let put_tok = prov.relay_put_token.clone();
             let state = Arc::clone(&state);
-            let global_sem = Arc::clone(&global_sem);
+            let send_pool = Arc::clone(&send_pool);
             let file_path = file_path.clone();
             let client_for = Arc::clone(&client_for);
             let on_progress = on_progress.clone();
@@ -627,10 +675,7 @@ async fn push_relay_v2_dynamic(
 
             worker_handles.push(tokio::spawn(async move {
                 loop {
-                    let permit = match global_sem.clone().acquire_owned().await {
-                        Ok(p) => p,
-                        Err(_) => break,
-                    };
+                    let permit = send_pool.acquire().await;
                     let work = {
                         let mut st = state.lock().unwrap();
                         st.decide_work(&pid, Instant::now())
@@ -899,13 +944,13 @@ async fn push_relay_v2_static(
         .collect();
 
     let started = Instant::now();
-    let sem = match shared_pool {
-        Some(pool) => Arc::clone(&pool.global_lanes),
-        None => Arc::new(Semaphore::new(if chunk_concurrency == 0 {
+    let send_pool = match shared_pool {
+        Some(pool) => pool,
+        None => RelayV2SendPool::new(if chunk_concurrency == 0 {
             DEFAULT_SEND_GLOBAL_LANES
         } else {
             chunk_concurrency
-        })),
+        }),
     };
     let done_counter = Arc::new(AtomicU64::new(0));
     let mut handles: Vec<tokio::task::JoinHandle<anyhow::Result<()>>> =
@@ -926,7 +971,7 @@ async fn push_relay_v2_static(
             anyhow::bail!("relay-v2 missing provider route for chunk {}", route.chunk_index);
         }
 
-        let permit = sem.clone().acquire_owned().await?;
+        let permit = send_pool.acquire().await;
         let file_path = file_path.clone();
         let client_for = Arc::clone(&client_for);
         let on_progress = on_progress.clone();
@@ -1035,14 +1080,18 @@ async fn push_relay_v2_static(
     Ok(())
 }
 
-/// Why a fetch source cannot be served; sent to the requester as the fetch's error.
-fn resolve_fetch_source(source_path: &str, size_bytes: u64, allowed_roots: &[PathBuf]) -> Result<PathBuf, String> {
+/// Why a transfer source cannot be served; sent to the control plane as the job's error.
+fn resolve_fetch_source_checked(
+    source_path: &str,
+    expected_size_bytes: Option<u64>,
+    allowed_roots: &[PathBuf],
+) -> Result<(PathBuf, u64), String> {
     let raw = std::path::Path::new(source_path);
     if !raw.is_absolute() {
         return Err("source_path_not_absolute".into());
     }
     // Resolve symlinks first, then require the real file to sit under a receive/library root,
-    // so a bad landing record cannot make this device send arbitrary files.
+    // so a bad transfer request cannot make this device send arbitrary files.
     let real = std::fs::canonicalize(raw).map_err(|_| "source_file_missing".to_string())?;
     let inside = allowed_roots
         .iter()
@@ -1055,14 +1104,40 @@ fn resolve_fetch_source(source_path: &str, size_bytes: u64, allowed_roots: &[Pat
     if !meta.is_file() {
         return Err("source_not_a_file".into());
     }
-    if meta.len() != size_bytes {
-        return Err(format!("source_size_changed: {} != {}", meta.len(), size_bytes));
+    let actual_size = meta.len();
+    if actual_size == 0 {
+        return Err("source_file_empty".into());
     }
-    Ok(real)
+    if let Some(expected) = expected_size_bytes {
+        if expected > 0 && actual_size != expected {
+            return Err(format!("source_size_changed: {} != {}", actual_size, expected));
+        }
+    }
+    Ok((real, actual_size))
 }
 
-/// Serve one claimed fetch: check the landed file, open the relay session toward the requester
-/// and push it. Every refusal is reported to the control plane so the requester sees the reason.
+#[cfg(test)]
+fn resolve_fetch_source(source_path: &str, size_bytes: u64, allowed_roots: &[PathBuf]) -> Result<PathBuf, String> {
+    resolve_fetch_source_checked(source_path, Some(size_bytes), allowed_roots).map(|(p, _)| p)
+}
+
+fn hash_local_file_sync(path: &std::path::Path) -> anyhow::Result<(String, String)> {
+    let mut f = File::open(path)?;
+    let mut hasher = DualHasher::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    Ok((digest.sha256_prefixed, digest.blake3_hex))
+}
+
+/// Serve one claimed D7 transfer (or legacy fetch): validate the local file, discover size/hash
+/// if not pre-supplied, open the relay session toward the target client, and push all chunks.
 pub async fn serve_relay_v2_fetch(
     control: &Arc<ControlClient>,
     job: &fognas_proto::schema::RelayV2FetchJob,
@@ -1074,7 +1149,7 @@ pub async fn serve_relay_v2_fetch(
 }
 
 /// Same as [`serve_relay_v2_fetch`], sharing one machine-wide [`RelayV2SendPool`] across all
-/// concurrent fetch sends on the storage device.
+/// concurrent transfer sends on the client device.
 pub async fn serve_relay_v2_fetch_shared(
     control: &Arc<ControlClient>,
     job: &fognas_proto::schema::RelayV2FetchJob,
@@ -1083,17 +1158,57 @@ pub async fn serve_relay_v2_fetch_shared(
     chunk_concurrency: usize,
     shared_pool: Option<Arc<RelayV2SendPool>>,
 ) -> anyhow::Result<()> {
-    let path = match resolve_fetch_source(&job.source_path, job.size_bytes, allowed_roots) {
-        Ok(path) => path,
+    let expected_size = (job.size_bytes > 0).then_some(job.size_bytes);
+    let (path, actual_size) = match resolve_fetch_source_checked(&job.source_path, expected_size, allowed_roots) {
+        Ok(found) => found,
         Err(reason) => {
             control.fail_relay_v2_fetch(&job.fetch_id, &reason).await?;
-            anyhow::bail!("fetch {} refused: {reason}", job.fetch_id);
+            anyhow::bail!("transfer {} refused: {reason}", job.fetch_id);
         }
     };
-    let chunk_size = fognas_proto::hash::adaptive_micro_chunk_size(job.size_bytes);
-    let max_providers = if job.size_bytes >= 32 * 1024 * 1024 { 6 } else { 4 };
+
+    let (effective_hash, blake3_hash) = if job.content_hash.trim().is_empty() {
+        let p = path.clone();
+        match tokio::task::spawn_blocking(move || hash_local_file_sync(&p)).await {
+            Ok(Ok((sha, b3))) => (sha, Some(b3)),
+            Ok(Err(err)) => {
+                let reason = format!("source_hash_failed: {err}");
+                let _ = control.fail_relay_v2_fetch(&job.fetch_id, &reason).await;
+                anyhow::bail!("transfer {} refused: {reason}", job.fetch_id);
+            }
+            Err(err) => {
+                let reason = format!("source_hash_task_panicked: {err}");
+                let _ = control.fail_relay_v2_fetch(&job.fetch_id, &reason).await;
+                anyhow::bail!("transfer {} refused: {reason}", job.fetch_id);
+            }
+        }
+    } else {
+        (job.content_hash.trim().to_string(), None)
+    };
+
+    let effective_name = if !job.file_name.trim().is_empty() {
+        job.file_name.trim().to_string()
+    } else {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("transfer.bin")
+            .to_string()
+    };
+
+    let chunk_size = fognas_proto::hash::adaptive_micro_chunk_size(actual_size);
+    let max_providers = if actual_size >= 32 * 1024 * 1024 { 6 } else { 4 };
     let init = control
-        .start_relay_v2_fetch(&job.fetch_id, chunk_size, None, true, max_providers)
+        .start_relay_v2_transfer(
+            &job.fetch_id,
+            chunk_size,
+            blake3_hash.as_deref(),
+            true,
+            max_providers,
+            Some(actual_size),
+            Some(&effective_hash),
+            Some(&effective_name),
+        )
         .await?;
     if let Err(err) = push_relay_v2_file_shared(
         &init,
@@ -1208,6 +1323,17 @@ mod tests {
         assert_eq!(
             resolve_fetch_source(root.path().to_str().unwrap(), 0, &roots).unwrap_err(),
             "source_not_a_file"
+        );
+        // D7 transfers omit pre-computed size (size_bytes=0 / None): resolved size is discovered
+        assert_eq!(
+            resolve_fetch_source_checked(good.to_str().unwrap(), None, &roots).unwrap(),
+            (std::fs::canonicalize(&good).unwrap(), 5)
+        );
+        let empty = root.path().join("empty.bin");
+        std::fs::write(&empty, b"").unwrap();
+        assert_eq!(
+            resolve_fetch_source_checked(empty.to_str().unwrap(), None, &roots).unwrap_err(),
+            "source_file_empty"
         );
     }
 }

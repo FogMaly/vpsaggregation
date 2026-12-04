@@ -1,6 +1,5 @@
 //! CLI daemon entrypoint for `fognas-consumer` (Synology NAS / Linux / Windows receiver).
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,7 +11,9 @@ use fognas_storage::volume::{
     parse_octal_mode, parse_volume_roots, resolve_owner_ids, PlacementMode,
     DEFAULT_VOLUME_RESERVE_BYTES,
 };
+use tokio_util::sync::CancellationToken;
 
+use fognas_consumer::commands::{run_command_poller, ConsumerControlState, LIMITS_FILENAME};
 use fognas_consumer::control::ControlClient;
 use fognas_consumer::fetcher::HttpRangeChunkFetcher;
 use fognas_consumer::landing_audit::run_landing_audit;
@@ -116,12 +117,14 @@ struct Args {
     #[arg(long)]
     once: bool,
 
-    /// Work this process takes on: `v1` (download plans + data-plane heartbeat) and/or
-    /// `relay_v2`. `relay_v2` alone lets it run beside the Python NAS consumer: it then
-    /// sends no data-plane heartbeat (which would supersede the Python process's status
-    /// generation) and never claims v1 plans or writes the shared status files.
-    #[arg(long, env = "VPSAGG_CONSUMER_MODES", default_value = "v1,relay_v2")]
+    /// Work this process takes on: `relay_v2` (default) and/or legacy `v1`.
+    /// Passing `v1,relay_v2` remains accepted for compatibility with existing NAS units.
+    #[arg(long, env = "VPSAGG_CONSUMER_MODES", default_value = "relay_v2")]
     modes: String,
+
+    /// Disable the 15s `PUT /api/nodes/self/data-plane-status` heartbeat.
+    #[arg(long, env = "VPSAGG_DISABLE_DATA_PLANE_HEARTBEAT", default_value_t = false)]
+    disable_data_plane_heartbeat: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,12 +294,12 @@ async fn main() -> anyhow::Result<()> {
         },
     };
 
-    // Spawn 15-second data-plane status heartbeat (v1 only: see `Args::modes`)
+    // Spawn 15-second data-plane status heartbeat so the VPS platform sees this client healthy
     let ctrl_hb = Arc::clone(&control);
     let started_unix = unix_now();
     let hb_release_sha = release_sha256.clone();
     let hb_state_root = state_root.clone();
-    if modes.v1 {
+    if !args.disable_data_plane_heartbeat && !args.once {
         tokio::spawn(async move {
             let mut seq = 0u64;
             let mut tick = tokio::time::interval(Duration::from_secs(15));
@@ -341,7 +344,7 @@ async fn main() -> anyhow::Result<()> {
 
     // ONE machine-wide shared receive lane pool and ONE machine-wide shared fetch-send lane pool:
     // any number of files/sessions can run concurrently without batch barriers, while total
-    // in-flight chunk streams stay bounded to the NAS's physical downlink/uplink capacity.
+    // in-flight chunk streams stay bounded to the client's configured lane_cap.
     let claim_limit = if args.max_concurrent_plans == 0 {
         1000
     } else {
@@ -361,6 +364,39 @@ async fn main() -> anyhow::Result<()> {
     };
     let shared_recv_pool = RelayV2RecvPool::new(recv_lane_cap);
     let shared_fetch_pool = RelayV2SendPool::new(fetch_lane_cap);
+
+    let mut disk_roots: Vec<(String, PathBuf)> = Vec::new();
+    disk_roots.push(("output".to_string(), output_dir.clone()));
+    for (name, root) in &runtime_cfg.volume_roots {
+        if !disk_roots.iter().any(|(_, existing)| existing == root) {
+            disk_roots.push((name.clone(), root.clone()));
+        }
+    }
+    let limits_path = match &state_root {
+        Some(dir) => Some(dir.join(LIMITS_FILENAME)),
+        None => Some(output_dir.join(format!(".{LIMITS_FILENAME}"))),
+    };
+    let control_state = ConsumerControlState::new(
+        args.node_id.clone(),
+        worker_id.clone(),
+        release_sha256.clone(),
+        concurrent_batches,
+        recv_lane_cap,
+        Arc::clone(&shared_recv_pool),
+        Arc::clone(&shared_fetch_pool),
+        disk_roots,
+        limits_path,
+    );
+
+    let cmd_cancel = CancellationToken::new();
+    if modes.relay_v2 && !args.once {
+        let ctrl_cmd = Arc::clone(&control);
+        let st_cmd = Arc::clone(&control_state);
+        let cancel_cmd = cmd_cancel.clone();
+        tokio::spawn(async move {
+            run_command_poller(ctrl_cmd, st_cmd, cancel_cmd).await;
+        });
+    }
 
     tracing::info!(
         node_id = %args.node_id,
@@ -408,9 +444,6 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let poll_every = Duration::from_secs(args.poll_interval_secs.max(1));
-    let relay_v2_slots = (concurrent_batches > 0)
-        .then(|| Arc::new(tokio::sync::Semaphore::new(concurrent_batches)));
-    let relay_v2_inflight: Arc<std::sync::Mutex<HashSet<String>>> = Arc::default();
     let fetch_slots = (concurrent_fetches > 0)
         .then(|| Arc::new(tokio::sync::Semaphore::new(concurrent_fetches)));
     let fetch_roots: Arc<Vec<PathBuf>> = Arc::new(
@@ -418,132 +451,82 @@ async fn main() -> anyhow::Result<()> {
             .chain(runtime_cfg.volume_roots.iter().map(|(_, root)| root.clone()))
             .collect(),
     );
+    let poll_wakeup = Arc::clone(&control_state.poll_wakeup);
     loop {
         let mut drain_immediately = false;
 
-        // 1. Poll & pipeline v2 Cut-Through Relay sessions
+        // 1. Poll & pipeline v2 Cut-Through Relay sessions (honoring pause_receive & max_sessions)
         if modes.relay_v2 {
-            let can_claim = match &relay_v2_slots {
-                None => Some(None),
-                Some(sem) => Arc::clone(sem).try_acquire_owned().ok().map(Some),
-            };
-            if let Some(batch_slot) = can_claim {
-                match control
-                    .claim_pending_relay_v2(&args.node_id, &worker_id, claim_limit)
-                    .await
-                {
-                    Ok(raw_sessions) => {
-                        if raw_sessions.len() >= claim_limit {
-                            drain_immediately = true;
-                        }
-                        let sessions: Vec<_> = {
-                            let mut inflight = relay_v2_inflight.lock().unwrap();
-                            raw_sessions
-                                .into_iter()
-                                .filter(|s| inflight.insert(s.transfer_id.clone()))
-                                .collect()
-                        };
-                        if !sessions.is_empty() {
-                            if let Some(slot) = batch_slot {
-                                tracing::info!(
-                                    batch_size = sessions.len(),
-                                    "executing v2 cut-through relay pipeline batch"
-                                );
-                                let ids: Vec<String> = sessions.iter().map(|s| s.transfer_id.clone()).collect();
-                                let control = Arc::clone(&control);
-                                let fetcher = Arc::clone(&relay_v2_fetcher);
-                                let cfg = runtime_cfg.clone();
-                                let inflight = Arc::clone(&relay_v2_inflight);
-                                let recv_pool = Arc::clone(&shared_recv_pool);
-                                tokio::spawn(async move {
-                                    let _slot = slot;
-                                    match execute_relay_v2_batch_shared(
-                                        sessions,
-                                        control,
-                                        fetcher,
-                                        &cfg,
-                                        Some(recv_pool),
-                                        None,
-                                    )
-                                    .await
-                                    {
-                                        Ok(res) => {
-                                            for r in res {
-                                                tracing::info!(
-                                                    transfer_id = %r.plan_id,
-                                                    success = r.success,
-                                                    hedged_wins = r.outcome.hedged_wins,
-                                                    lanes_peak = r.outcome.active_lanes_peak,
-                                                    unpacked_files = r.unpacked_files.len(),
-                                                    "relay-v2 delivery finished"
-                                                );
-                                            }
+            let paused = control_state.is_receive_paused();
+            let slots_to_claim = control_state.available_receive_slots(claim_limit);
+            match control
+                .claim_pending_relay_v2_with_pause(
+                    &args.node_id,
+                    &worker_id,
+                    slots_to_claim,
+                    Some(paused),
+                )
+                .await
+            {
+                Ok(raw_sessions) => {
+                    if slots_to_claim > 0 && raw_sessions.len() >= slots_to_claim {
+                        drain_immediately = true;
+                    }
+                    let sessions: Vec<_> = raw_sessions
+                        .into_iter()
+                        .filter(|s| control_state.try_register_recv_session(&s.transfer_id))
+                        .collect();
+                    if !sessions.is_empty() {
+                        tracing::info!(
+                            claimed = sessions.len(),
+                            shared_recv_lanes = shared_recv_pool.cap(),
+                            max_sessions = control_state.max_sessions(),
+                            "spawning concurrent relay-v2 sessions on shared downlink pool"
+                        );
+                        for sess in sessions {
+                            let tid = sess.transfer_id.clone();
+                            let control = Arc::clone(&control);
+                            let fetcher = Arc::clone(&relay_v2_fetcher);
+                            let cfg = runtime_cfg.clone();
+                            let st = Arc::clone(&control_state);
+                            let recv_pool = Arc::clone(&shared_recv_pool);
+                            tokio::spawn(async move {
+                                match execute_relay_v2_batch_shared(
+                                    vec![sess],
+                                    control,
+                                    fetcher,
+                                    &cfg,
+                                    Some(recv_pool),
+                                    None,
+                                )
+                                .await
+                                {
+                                    Ok(res) => {
+                                        for r in res {
+                                            tracing::info!(
+                                                transfer_id = %r.plan_id,
+                                                success = r.success,
+                                                hedged_wins = r.outcome.hedged_wins,
+                                                lanes_peak = r.outcome.active_lanes_peak,
+                                                unpacked_files = r.unpacked_files.len(),
+                                                "relay-v2 delivery finished"
+                                            );
                                         }
-                                        Err(err) => tracing::error!(error = %err, "relay-v2 batch error"),
                                     }
-                                    let mut inflight = inflight.lock().unwrap();
-                                    for id in ids {
-                                        inflight.remove(&id);
+                                    Err(err) => {
+                                        tracing::error!(transfer_id = %tid, error = %err, "relay-v2 session error");
                                     }
-                                });
-                            } else {
-                                // Unlimited concurrent sessions sharing ONE machine-wide RelayV2RecvPool
-                                tracing::info!(
-                                    claimed = sessions.len(),
-                                    shared_recv_lanes = recv_lane_cap,
-                                    "spawning concurrent relay-v2 sessions on shared downlink pool"
-                                );
-                                for sess in sessions {
-                                    let tid = sess.transfer_id.clone();
-                                    let control = Arc::clone(&control);
-                                    let fetcher = Arc::clone(&relay_v2_fetcher);
-                                    let cfg = runtime_cfg.clone();
-                                    let inflight = Arc::clone(&relay_v2_inflight);
-                                    let recv_pool = Arc::clone(&shared_recv_pool);
-                                    tokio::spawn(async move {
-                                        match execute_relay_v2_batch_shared(
-                                            vec![sess],
-                                            control,
-                                            fetcher,
-                                            &cfg,
-                                            Some(recv_pool),
-                                            None,
-                                        )
-                                        .await
-                                        {
-                                            Ok(res) => {
-                                                for r in res {
-                                                    tracing::info!(
-                                                        transfer_id = %r.plan_id,
-                                                        success = r.success,
-                                                        hedged_wins = r.outcome.hedged_wins,
-                                                        lanes_peak = r.outcome.active_lanes_peak,
-                                                        unpacked_files = r.unpacked_files.len(),
-                                                        "relay-v2 delivery finished"
-                                                    );
-                                                }
-                                            }
-                                            Err(err) => tracing::error!(transfer_id = %tid, error = %err, "relay-v2 session error"),
-                                        }
-                                        inflight.lock().unwrap().remove(&tid);
-                                    });
                                 }
-                            }
+                                st.unregister_recv_session(&tid);
+                            });
                         }
                     }
-                    Err(err) => tracing::debug!(error = %err, "relay-v2 poll skipped"),
                 }
-            } else {
-                if let Err(err) = control
-                    .claim_pending_relay_v2(&args.node_id, &worker_id, 0)
-                    .await
-                {
-                    tracing::debug!(error = %err, "relay-v2 liveness poll failed");
-                }
+                Err(err) => tracing::debug!(error = %err, "relay-v2 poll skipped"),
             }
         }
 
-        // 1b. Serve fetches: push landed files to devices that asked for them
+        // 1b. Serve D7 client-to-client transfer sends (`send-pending` / legacy `fetch-pending`)
         if modes.relay_v2 {
             let fetch_claim_limit = match &fetch_slots {
                 None => 1000,
@@ -570,28 +553,41 @@ async fn main() -> anyhow::Result<()> {
                             let fetcher = Arc::clone(&relay_v2_fetcher);
                             let roots = Arc::clone(&fetch_roots);
                             let send_pool = Arc::clone(&shared_fetch_pool);
+                            let st = Arc::clone(&control_state);
+                            let job_id = job.fetch_id.clone();
+                            st.register_send_session(&job_id);
                             tokio::spawn(async move {
                                 let _slot = slot;
-                                tracing::info!(fetch_id = %job.fetch_id, requester = %job.requester_node_id, size = job.size_bytes, "serving relay-v2 fetch");
+                                let eff_lanes = send_pool.cap();
+                                tracing::info!(
+                                    fetch_id = %job.fetch_id,
+                                    requester = %job.requester_node_id,
+                                    size = job.size_bytes,
+                                    "serving relay-v2 client transfer send"
+                                );
                                 let client_for = Arc::new(move |url: &str| fetcher.client_for(url));
-                                match serve_relay_v2_fetch_shared(&control, &job, &roots, client_for, fetch_lane_cap, Some(send_pool)).await {
-                                    Ok(()) => tracing::info!(fetch_id = %job.fetch_id, "relay-v2 fetch pushed"),
-                                    Err(err) => tracing::warn!(fetch_id = %job.fetch_id, error = %err, "relay-v2 fetch failed"),
+                                match serve_relay_v2_fetch_shared(&control, &job, &roots, client_for, eff_lanes, Some(send_pool)).await {
+                                    Ok(()) => tracing::info!(fetch_id = %job.fetch_id, "relay-v2 transfer pushed"),
+                                    Err(err) => tracing::warn!(fetch_id = %job.fetch_id, error = %err, "relay-v2 transfer send failed"),
                                 }
+                                st.unregister_send_session(&job_id);
                             });
                         }
                     }
-                    Err(err) => tracing::debug!(error = %err, "relay-v2 fetch poll skipped"),
+                    Err(err) => tracing::debug!(error = %err, "relay-v2 send-pending poll skipped"),
                 }
             }
         }
 
-        if !modes.v1 {
+        if !modes.v1 || !control.v1_plans_supported() {
             if args.once {
                 break;
             }
             if !drain_immediately {
-                tokio::time::sleep(poll_every).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(poll_every) => {}
+                    _ = poll_wakeup.notified() => {}
+                }
             }
             continue;
         }

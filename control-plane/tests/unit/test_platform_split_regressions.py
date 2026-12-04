@@ -201,3 +201,11 @@ async def test_d4_d6_retired_desktop_v1_and_landings_routes_return_404() -> None
         for method, path in retired:
             r = await client.request(method, path)
             assert r.status_code == 404, (method, path, r.status_code, r.text)
+
+
+def test_main_entrypoint_imports_cleanly() -> None:
+    """Ensure uvicorn entrypoint `main:app` imports without referencing deleted modules."""
+    import importlib
+
+    mod = importlib.import_module("main")
+    assert getattr(mod, "app", None) is not None

@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import json
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +27,7 @@ from app.core.rbac import (
     require_permissions,
 )
 from app.models.data_plane import NodeDataPlaneStatusORM
+from app.models.event import EventORM
 from app.models.node import NodeORM
 from app.repositories.data_plane_status_repo import DataPlaneStatusRepository
 from app.repositories.node_repo import NodeRepository
@@ -181,6 +183,45 @@ async def list_relays(
         "policy": policy_snap,
         "relays": items,
     }
+
+
+@router.get("/events")
+async def list_platform_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_TRANSFER_READ)),
+    session: AsyncSession = Depends(get_db),
+):
+    """Recent platform audit/control events for the Ops console."""
+    rows = list(
+        (
+            await session.execute(
+                select(EventORM).order_by(EventORM.created_at.desc(), EventORM.id.desc()).limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    items = []
+    for row in rows:
+        payload_obj = None
+        if row.payload_json:
+            try:
+                payload_obj = json.loads(row.payload_json)
+            except Exception:
+                payload_obj = {"raw": row.payload_json}
+        items.append(
+            {
+                "id": row.id,
+                "event_id": row.event_id,
+                "event_type": row.event_type.value if hasattr(row.event_type, "value") else str(row.event_type),
+                "severity": row.severity,
+                "source": row.source,
+                "target": row.target,
+                "payload": payload_obj,
+                "created_at": row.created_at.isoformat() + "Z" if row.created_at else None,
+            }
+        )
+    return {"events": items}
 
 
 @router.get("/policy")
