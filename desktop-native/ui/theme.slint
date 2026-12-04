@@ -1,0 +1,159 @@
+export global FogTheme {
+    // FogNAS vibe-matte palette
+    out property <color> bg-app: #0f0f0f;
+    out property <color> bg-bar: #121212;
+    out property <color> bg-rail: #0f0f0f;
+    out property <color> bg-panel: #161616;
+    out property <color> bg-card: #1c1c1c;
+    out property <color> bg-card-hover: #242424;
+    out property <color> bg-input: #141414;
+
+    out property <color> border: #ffffff14;
+    out property <color> border-strong: #ffffff26;
+
+    out property <color> text: #ededed;
+    out property <color> text-sec: #a3a3a3;
+    out property <color> text-muted: #737373;
+
+    out property <color> accent: #2589ff;
+    out property <color> accent-hover: #449aff;
+    out property <color> accent-soft: #2589ff24;
+
+    out property <color> ok: #34c759;
+    out property <color> ok-soft: #34c75922;
+    out property <color> warn: #d4a24c;
+    out property <color> warn-soft: #d4a24c22;
+    out property <color> err: #ef4444;
+    out property <color> err-soft: #ef444424;
+
+    out property <color> btn-primary-bg: #ededed;
+    out property <color> btn-primary-fg: #111111;
+}
+
+export component FogButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> accent-style: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 7px;
+    border-width: primary || accent-style ? 0px : 1px;
+    border-color: danger ? FogTheme.err : (ta.has-hover ? FogTheme.border-strong : FogTheme.border);
+    background: !enabled ? #222222
+        : primary ? (ta.pressed ? #cfcfcf : (ta.has-hover ? #ffffff : FogTheme.btn-primary-bg))
+        : accent-style ? (ta.pressed ? #1a6fd6 : (ta.has-hover ? FogTheme.accent-hover : FogTheme.accent))
+        : danger ? (ta.has-hover ? #ef444438 : FogTheme.err-soft)
+        : (ta.pressed ? #2c2c2c : (ta.has-hover ? FogTheme.bg-card-hover : FogTheme.bg-card));
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: primary || accent-style ? 600 : 500;
+            color: !enabled ? FogTheme.text-muted
+                : primary ? FogTheme.btn-primary-fg
+                : accent-style ? #ffffff
+                : danger ? FogTheme.err
+                : FogTheme.text;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component FogBadge inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: FogTheme.text-sec;
+    in property <color> bg: FogTheme.bg-card;
+
+    height: 22px;
+    border-radius: 5px;
+    background: bg;
+    border-width: 1px;
+    border-color: FogTheme.border;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-size: 11px;
+            font-weight: 500;
+            color: fg;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component RailNavItem inherits Rectangle {
+    in property <string> icon-text;
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 52px;
+    border-radius: 8px;
+    background: active ? FogTheme.accent-soft : (ta.has-hover ? #ffffff0c : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: #2589ff48;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: icon-text;
+            font-size: 14px;
+            font-weight: 700;
+            color: active ? FogTheme.accent : (ta.has-hover ? FogTheme.text : FogTheme.text-sec);
+            horizontal-alignment: center;
+        }
+        Text {
+            text: label;
+            font-size: 10px;
+            color: active ? FogTheme.text : FogTheme.text-muted;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component TitleBarBtn inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> is-close: false;
+    callback clicked();
+
+    width: 38px;
+    height: 30px;
+    border-radius: 6px;
+    background: ta.has-hover ? (is-close ? #ef4444cc : #ffffff18) : transparent;
+
+    Text {
+        text: glyph;
+        font-size: 12px;
+        font-weight: 600;
+        color: ta.has-hover && is-close ? #ffffff : FogTheme.text-sec;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

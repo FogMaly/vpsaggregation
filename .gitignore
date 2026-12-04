@@ -61,6 +61,9 @@ desktop/release-backup/
 desktop-tauri/src-tauri/target/
 desktop-tauri/src-tauri/gen/
 desktop-tauri/release/
+desktop-native/target/
+desktop-native/vendor/
+desktop-native/test-assets/
 *.exe
 *.dmp
 
