@@ -7,8 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-RELEASE_ID = os.getenv("VPSAGG_RELEASE_ID", "20261203.0052.1")
-SCHEMA_REVISION = "20261203_0052"
+RELEASE_ID = os.getenv("VPSAGG_RELEASE_ID", "20261205.0053.1")
+SCHEMA_REVISION = "20261205_0053"
 PROCESS_STARTED_AT = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 

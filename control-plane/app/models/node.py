@@ -71,6 +71,14 @@ class NodeORM(Base):
     capabilities: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
+    # Relay traffic orchestration state (DB-backed drain + per-relay caps)
+    relay_drained: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    relay_drained_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    relay_drain_reason: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    relay_drained_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    relay_parallelism_cap: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    relay_rate_limit_mbps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
     # Metadata
     tags: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
@@ -265,6 +273,12 @@ class NodeResponse(NodeBase):
     access_token_prefix: Optional[str] = None
     access_token_version: int = 0
     access_token_revoked_at: Optional[datetime] = None
+    relay_drained: bool = False
+    relay_drained_at: Optional[datetime] = None
+    relay_drain_reason: Optional[str] = None
+    relay_drained_by: Optional[str] = None
+    relay_parallelism_cap: Optional[int] = None
+    relay_rate_limit_mbps: Optional[float] = None
     created_at: datetime
     updated_at: datetime
 

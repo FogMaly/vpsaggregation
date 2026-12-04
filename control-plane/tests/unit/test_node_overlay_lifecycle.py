@@ -12,8 +12,7 @@ from app import models  # noqa: F401
 from app.core.db import Base
 from app.core.enums import NodeStatus
 from app.models.lifecycle import LifecycleMutationORM, LifecycleMutationState, LifecycleOperation
-from app.models.data_plane import NodeDataPlaneStatusORM
-from app.models.file import ProviderInventoryORM
+from app.models.data_plane import NodeDataPlaneStatusORM, ProviderInventoryORM
 from app.models.network import NetworkEnrollmentORM, NetworkIdentityORM, NetworkRouteORM
 from app.models.node import NodeORM
 from app.models.remote_exec import RemoteExecTaskORM

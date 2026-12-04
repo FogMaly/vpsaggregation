@@ -12,30 +12,7 @@ from sqlalchemy.engine import make_url
 
 CONTROL_PLANE_ROOT = Path(__file__).resolve().parents[2]
 DATABASE_SCRIPTS = [
-    "test_auto_plan.py",
-    "test_core_flow.py",
-    "test_failed_plan_retry.py",
-    "test_file_search_request.py",
-    "test_manual_plan_retry.py",
-    "test_pending_reconcile.py",
-    "test_provider_constraints.py",
-    "test_provider_cooldown.py",
-    "test_provider_global_reputation.py",
-    "test_provider_profile.py",
-    "test_provider_reputation.py",
-    "test_provider_reputation_recovery.py",
-    "test_provider_selection_consistency.py",
-    "test_provider_sync.py",
-    "test_resumable_transfer.py",
     "test_resource_pools.py",
-    "test_search_availability.py",
-    "test_storage_backend.py",
-    "test_storage_connectors.py",
-    "test_storage_empty_overview.py",
-    "test_storage_overview.py",
-    "test_transfer_candidates.py",
-    "test_transfer_overview.py",
-    "test_transfer_strategy.py",
 ]
 
 

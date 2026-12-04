@@ -6,7 +6,6 @@ members = [
     "crates/fognas-scheduler",
     "crates/fognas-provider",
     "crates/fognas-consumer",
-    "crates/fognas-sidecar",
     "crates/fognas-agent",
 ]
 

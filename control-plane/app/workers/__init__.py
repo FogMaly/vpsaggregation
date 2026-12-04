@@ -73,7 +73,6 @@ class BackgroundWorkerSettings(BaseSettings):
     lifecycle_reconciliation_enabled: bool = True
     route_mutation_reconciliation_enabled: bool = True
     data_plane_status_reconciliation_enabled: bool = True
-    distribution_reconciliation_enabled: bool = True
     network_domain_dns_reconciliation_enabled: bool = True
     overlay_control_health_enabled: bool = True
     health_interval_seconds: float = 30.0
@@ -342,16 +341,13 @@ class DataPlaneStatusReconciliationWorker(PeriodicWorker):
                     }
                     return
                 async with session_factory() as session:
-                    from app.api.routes.desktop import refresh_upload_relay_liveness
-
-                    relay_report = await refresh_upload_relay_liveness(session)
                     service = DataPlaneStatusService(
                         DataPlaneStatusRepository(session),
                         stale_after_seconds=self.stale_seconds,
                     )
                     report = await service.reconcile_stale(limit=self.batch_size)
                     await session.commit()
-                    self.last_report = {"lease_acquired": True, **relay_report, **report}
+                    self.last_report = {"lease_acquired": True, **report}
         finally:
             reset_request_id(request_token)
 
@@ -773,26 +769,6 @@ class NetworkIdentityReconciliationWorker(PeriodicWorker):
         return {**super().status(), "last_report": self.last_report}
 
 
-class DistributionReconciliationWorker(PeriodicWorker):
-    """Reconcile terminal task failures; stage progress is driven by receipts."""
-
-    distributed_safe = True
-
-    def __init__(self):
-        super().__init__("distribution_reconciliation", 15)
-
-    async def run_once(self):
-        from app.services.distribution_service import reconcile_distribution_failures
-
-        request_token = bind_request_id(f"wrk_dist_{uuid.uuid4().hex}")
-        try:
-            async with async_session_factory() as session:
-                await reconcile_distribution_failures(session)
-                await session.commit()
-        finally:
-            reset_request_id(request_token)
-
-
 class WorkerManager:
     """Own all in-process workers and expose their runtime state."""
 
@@ -817,8 +793,6 @@ class WorkerManager:
 
     def _build_workers(self) -> dict[str, PeriodicWorker]:
         workers: dict[str, PeriodicWorker] = {}
-        if self.config.distribution_reconciliation_enabled:
-            workers["distribution_reconciliation"] = DistributionReconciliationWorker()
         if (
             self.config.overlay_control_health_enabled
             and overlay_settings.provider != "disabled"
@@ -945,7 +919,6 @@ class WorkerManager:
             "process_count": self.process_count,
             "configuration": {
                 "enabled": self.config.enabled,
-                "distribution_reconciliation_enabled": self.config.distribution_reconciliation_enabled,
                 "health_monitor_enabled": self.config.health_monitor_enabled,
                 "overlay_control_health_enabled": (
                     self.config.overlay_control_health_enabled

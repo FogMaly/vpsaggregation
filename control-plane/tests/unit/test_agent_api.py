@@ -20,7 +20,6 @@ from app.api.routes.agent_api import (
     get_agent_node_repository,
     get_agent_overlay_service,
     get_agent_resource_pool_repository,
-    get_agent_transfer_service,
     router,
 )
 from app.core.agent_api_config import AgentAPISettings, agent_api_settings
@@ -32,13 +31,6 @@ from app.core.agent_auth import (
 )
 from app.core.auth import authenticate_api_key
 from app.core.config import settings
-from app.models.transfer import (
-    DownloadPlanResponse,
-    TransferOverviewMetrics,
-    TransferOverviewResponse,
-    TransferReportResponse,
-    TransferRequestResponse,
-)
 from app.services.overlay_service import OverlayHealth, OverlayNode
 
 
@@ -399,72 +391,6 @@ class AgentAPIRedactionTests(AgentAPITestCase):
         self.assertNotIn("access_token", listed.json()[0])
         self.assertNotIn("last_install_message", listed.json()[0])
         self.assertNotIn(SECRET_VALUES[0], listed.text + fetched.text)
-
-    async def test_transfer_overview_drops_tokens_constraints_and_metadata(self) -> None:
-        now = datetime(2026, 7, 19, 3, 0, 0)
-        overview = TransferOverviewResponse(
-            metrics=TransferOverviewMetrics(request_count=1, plan_count=1, report_count=1),
-            recent_requests=[
-                TransferRequestResponse(
-                    id=1,
-                    request_id="req-a",
-                    consumer_id="node-a",
-                    content_hash="sha256:abcdef0123456789",
-                    constraints_json=json.dumps({"credential": SECRET_VALUES[2]}),
-                    idempotency_key="private-idempotency-key",
-                    created_at=now,
-                    updated_at=now,
-                )
-            ],
-            recent_plans=[
-                DownloadPlanResponse(
-                    id=1,
-                    plan_id="plan-a",
-                    request_id="req-a",
-                    consumer_id="node-a",
-                    content_hash="sha256:abcdef0123456789",
-                    selected_providers_json=json.dumps(
-                        [{"endpoint": "https://provider.test/private"}]
-                    ),
-                    auth_tokens_json=json.dumps({"token": SECRET_VALUES[1]}),
-                    created_at=now,
-                    updated_at=now,
-                )
-            ],
-            recent_reports=[
-                TransferReportResponse(
-                    id=1,
-                    report_id="report-a",
-                    plan_id="plan-a",
-                    participant_id="node-a",
-                    metadata_json=json.dumps({"secret": SECRET_VALUES[3]}),
-                    created_at=now,
-                )
-            ],
-        )
-
-        class TransferServiceStub:
-            async def get_overview(self, limit: int):
-                self.limit = limit
-                return overview
-
-        service = TransferServiceStub()
-        self.app.dependency_overrides[get_agent_transfer_service] = lambda: service
-        response = await self.client.get(
-            "/api/agent/v1/transfers/overview?limit=7",
-            headers=self.auth_headers(),
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(service.limit, 7)
-        body = response.json()
-        self.assertNotIn("constraints_json", body["recent_requests"][0])
-        self.assertNotIn("idempotency_key", body["recent_requests"][0])
-        self.assertNotIn("selected_providers_json", body["recent_plans"][0])
-        self.assertNotIn("auth_tokens_json", body["recent_plans"][0])
-        self.assertNotIn("metadata_json", body["recent_reports"][0])
-        for secret in SECRET_VALUES:
-            self.assertNotIn(secret, response.text)
 
     async def test_other_inventory_surfaces_apply_minimal_response_contracts(self) -> None:
         now = datetime(2026, 7, 19, 3, 0, 0)

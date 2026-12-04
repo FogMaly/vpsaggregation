@@ -16,28 +16,16 @@ from app.core.config import settings
 from app.core.db import Base
 from app.core.enums import NodeStatus
 from app.core.principal import NodePrincipal
-from app.models.data_plane import NodeDataPlaneStatusReport
-from app.models.file import (
-    FileManifestORM,
-    ProviderInventoryCreate,
-    ProviderInventoryUpdate,
-)
+from app.models.data_plane import NodeDataPlaneStatusReport, ProviderInventoryORM
 from app.models.node import NodeORM
 from app.models.network import NetworkIdentityORM
 from app.models.resource_pool import ResourcePoolMemberORM, ResourcePoolORM
 from app.repositories.data_plane_status_repo import DataPlaneStatusRepository
-from app.repositories.file_repo import (
-    FileManifestRepository,
-    ProviderInventoryRepository,
-    ProviderReputationRepository,
-)
 from app.repositories.node_repo import NodeRepository
 from app.services.data_plane_status_service import (
     DataPlaneStatusError,
     DataPlaneStatusService,
 )
-from app.services.file_service import FileService
-from app.services.provider_selection_service import ProviderSelectionService
 
 
 RELEASE = "a" * 64
@@ -70,39 +58,6 @@ def report(
 
 
 class DataPlaneStatusSchemaTests(unittest.TestCase):
-    def test_provider_inventory_patch_rejects_server_owned_scoring_fields(self) -> None:
-        for field, value in (
-            ("failure_count", 0),
-            ("success_count", 999),
-            ("reputation_score", 1.0),
-            ("last_failure_at", datetime.utcnow()),
-            ("last_success_at", datetime.utcnow()),
-            ("cooldown_until", datetime.utcnow()),
-        ):
-            with self.subTest(field=field), self.assertRaises(ValidationError):
-                ProviderInventoryUpdate(**{field: value})
-
-    def test_provider_inventory_create_rejects_server_owned_fields(self) -> None:
-        for field, value in (
-            ("inventory_id", "inv-forged"),
-            ("failure_count", 0),
-            ("success_count", 999),
-            ("reputation_score", 1.0),
-            ("last_failure_at", datetime.utcnow()),
-            ("last_success_at", datetime.utcnow()),
-            ("cooldown_until", None),
-        ):
-            with self.subTest(field=field), self.assertRaises(ValidationError):
-                ProviderInventoryCreate(
-                    content_hash="sha256:" + "f" * 64,
-                    **{field: value},
-                )
-
-    def test_inventory_patch_rejects_null_required_columns(self) -> None:
-        for field in ("protocols", "current_load", "status"):
-            with self.subTest(field=field), self.assertRaises(ValidationError):
-                ProviderInventoryUpdate(**{field: None})
-
     def test_report_forbids_identity_secret_path_and_error_text(self) -> None:
         now = datetime.utcnow()
         base = report(now).model_dump()
@@ -290,205 +245,6 @@ class DataPlaneStatusPersistenceTests(unittest.IsolatedAsyncioTestCase):
             "provider_network_identity_unbound",
         )
 
-    async def test_stale_inventory_latches_until_current_catalog_redeclare(self) -> None:
-        now = datetime.utcnow().replace(microsecond=0)
-        initial = report(now)
-        await self.service.receive("provider-a", initial, now=now)
-        manifest = FileManifestORM(
-            content_hash="sha256:" + "b" * 64,
-            size_bytes=4,
-            created_by="provider-a",
-            owner_principal="node:provider-a",
-            trust_domain="default",
-            allowed_principals_json='["node:consumer-a"]',
-            required_posture_json="{}",
-        )
-        self.session.add(manifest)
-        await self.session.flush()
-        file_service = FileService(
-            FileManifestRepository(self.session),
-            ProviderInventoryRepository(self.session),
-            NodeRepository(self.session),
-            ProviderReputationRepository(self.session),
-            manifest_access_authorizer=SimpleNamespace(
-                require_domain_membership=AsyncMock(return_value=None)
-            ),
-            data_plane_status_service=self.service,
-        )
-        payload = ProviderInventoryCreate(
-            content_hash=manifest.content_hash,
-            status="available",
-            data_plane_sequence=1,
-            data_plane_release_sha256=RELEASE,
-            data_plane_process_id=1234,
-            data_plane_process_started_at_unix=initial.process_started_at_unix,
-        )
-        created = await file_service.declare_inventory(
-            "provider-a",
-            payload,
-            actor_node_id="provider-a",
-        )
-        self.assertEqual(created.status, "available")
-
-        result = await self.service.reconcile_stale(now=now + timedelta(seconds=75))
-        self.assertEqual(result["stale_nodes"], 1)
-        inventory = await file_service.inventory_repo.get_by_inventory_id(created.inventory_id)
-        self.assertEqual(inventory.status, "unavailable")
-        self.assertEqual(inventory.unavailable_reason, "data_plane_stale")
-
-        restored_at = now + timedelta(seconds=76)
-        await self.service.receive(
-            "provider-a",
-            report(
-                restored_at,
-                sequence=2,
-                process_started_at_unix=initial.process_started_at_unix,
-            ),
-            now=restored_at,
-        )
-        inventory = await file_service.inventory_repo.get_by_inventory_id(created.inventory_id)
-        self.assertEqual(inventory.status, "unavailable")
-        row = await self.repository.get("provider-a")
-        self.assertFalse(row.provider_verified_up)
-
-        payload.data_plane_sequence = 2
-        restored = await file_service.declare_inventory(
-            "provider-a",
-            payload,
-            actor_node_id="provider-a",
-        )
-        self.assertEqual(restored.status, "available")
-        self.assertIsNone(restored.unavailable_reason)
-        row = await self.repository.get("provider-a")
-        self.assertTrue(row.provider_verified_up)
-
-    async def test_unhealthy_provider_latches_all_old_catalog_entries(self) -> None:
-        now = datetime.utcnow().replace(microsecond=0)
-        initial = report(now)
-        await self.service.receive("provider-a", initial, now=now)
-        file_service = FileService(
-            FileManifestRepository(self.session),
-            ProviderInventoryRepository(self.session),
-            NodeRepository(self.session),
-            ProviderReputationRepository(self.session),
-            manifest_access_authorizer=SimpleNamespace(
-                require_domain_membership=AsyncMock(return_value=None)
-            ),
-            data_plane_status_service=self.service,
-        )
-        created = []
-        for marker in ("d", "e"):
-            manifest = FileManifestORM(
-                content_hash="sha256:" + marker * 64,
-                size_bytes=4,
-                created_by="provider-a",
-                owner_principal="node:provider-a",
-                trust_domain="default",
-                allowed_principals_json='["node:consumer-a"]',
-                required_posture_json="{}",
-            )
-            self.session.add(manifest)
-            await self.session.flush()
-            created.append(
-                await file_service.declare_inventory(
-                    "provider-a",
-                    ProviderInventoryCreate(
-                        content_hash=manifest.content_hash,
-                        status="available",
-                        data_plane_sequence=1,
-                        data_plane_release_sha256=RELEASE,
-                        data_plane_process_id=1234,
-                        data_plane_process_started_at_unix=initial.process_started_at_unix,
-                    ),
-                    actor_node_id="provider-a",
-                )
-            )
-
-        failed_at = now + timedelta(seconds=1)
-        await self.service.receive(
-            "provider-a",
-            report(
-                failed_at,
-                sequence=2,
-                provider="failed",
-                process_started_at_unix=initial.process_started_at_unix,
-            ),
-            now=failed_at,
-        )
-        for item in created:
-            self.session.expire_all()
-            row = await file_service.inventory_repo.get_by_inventory_id(item.inventory_id)
-            self.assertEqual(row.status, "unavailable")
-            self.assertEqual(row.unavailable_reason, "provider_status_unverified")
-
-        recovered_at = now + timedelta(seconds=2)
-        await self.service.receive(
-            "provider-a",
-            report(
-                recovered_at,
-                sequence=3,
-                process_started_at_unix=initial.process_started_at_unix,
-            ),
-            now=recovered_at,
-        )
-        first_payload = ProviderInventoryCreate(
-            content_hash=created[0].content_hash,
-            status="available",
-            data_plane_sequence=3,
-            data_plane_release_sha256=RELEASE,
-            data_plane_process_id=1234,
-            data_plane_process_started_at_unix=initial.process_started_at_unix,
-        )
-        await file_service.declare_inventory(
-            "provider-a", first_payload, actor_node_id="provider-a"
-        )
-        self.session.expire_all()
-        first = await file_service.inventory_repo.get_by_inventory_id(created[0].inventory_id)
-        omitted = await file_service.inventory_repo.get_by_inventory_id(created[1].inventory_id)
-        self.assertEqual(first.status, "available")
-        self.assertEqual(omitted.status, "unavailable")
-
-    async def test_selector_requires_storage_authority_fresh_verified_generation(self) -> None:
-        now = datetime.utcnow().replace(microsecond=0)
-        await self.service.receive("provider-a", report(now), now=now)
-        await self.service.verify_provider_inventory(
-            "provider-a",
-            generation=(RELEASE, 1234, report(now).process_started_at_unix),
-            declared_sequence=1,
-            now=now,
-        )
-        inventory = SimpleNamespace(
-            provider_id="provider-a",
-            inventory_id="inv-a",
-            content_hash="sha256:" + "c" * 64,
-            status="available",
-            expires_at=None,
-            cooldown_until=None,
-            current_load=0.0,
-            max_bandwidth_mbps=None,
-            reputation_score=1.0,
-            last_failure_at=None,
-            protocols="http_range",
-            declared_release_sha256=RELEASE,
-            declared_process_id=1234,
-            declared_process_started_at_unix=report(now).process_started_at_unix,
-            declared_sequence=1,
-        )
-        selector = ProviderSelectionService(
-            NodeRepository(self.session),
-            data_plane_repo=self.repository,
-        )
-        scored, rejected = await selector.score_inventory_with_rejections([inventory])
-        self.assertEqual([item.inventory.provider_id for item in scored], ["provider-a"])
-        self.assertEqual(rejected, [])
-
-        row = await self.repository.get("provider-a")
-        row.server_received_at = now - timedelta(seconds=75)
-        await self.session.flush()
-        scored, rejected = await selector.score_inventory_with_rejections([inventory])
-        self.assertEqual(scored, [])
-        self.assertEqual(rejected[0].reason_code, "provider_data_plane_stale")
-
     async def test_missing_status_requires_explicit_absolute_compatibility_window(self) -> None:
         with self.assertRaises(DataPlaneStatusError) as rejected:
             await self.service.consumer_gate("consumer-a")
@@ -513,40 +269,6 @@ class DataPlaneStatusPersistenceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(DataPlaneStatusError) as rejected:
             await self.service.provider_gate("provider-a", require_verified=True)
         self.assertEqual(rejected.exception.code, "provider_status_missing")
-
-    async def test_available_inventory_requires_generation_before_database_write(self) -> None:
-        manifest = FileManifestORM(
-            content_hash="sha256:" + "e" * 64,
-            size_bytes=1,
-            created_by="provider-a",
-            owner_principal="node:provider-a",
-            trust_domain="default",
-            allowed_principals_json='["node:consumer-a"]',
-            required_posture_json="{}",
-        )
-        self.session.add(manifest)
-        await self.session.flush()
-        file_service = FileService(
-            FileManifestRepository(self.session),
-            ProviderInventoryRepository(self.session),
-            NodeRepository(self.session),
-            ProviderReputationRepository(self.session),
-            manifest_access_authorizer=SimpleNamespace(
-                require_domain_membership=AsyncMock(return_value=None)
-            ),
-            data_plane_status_service=self.service,
-        )
-        for actor in (None, "provider-a"):
-            with self.subTest(actor=actor), self.assertRaises(DataPlaneStatusError) as rejected:
-                await file_service.declare_inventory(
-                    "provider-a",
-                    ProviderInventoryCreate(content_hash=manifest.content_hash),
-                    actor_node_id=actor,
-                )
-            self.assertEqual(
-                rejected.exception.code,
-                "provider_inventory_generation_required",
-            )
 
     async def test_provider_verification_takes_status_row_lock(self) -> None:
         now = datetime.utcnow().replace(microsecond=0)

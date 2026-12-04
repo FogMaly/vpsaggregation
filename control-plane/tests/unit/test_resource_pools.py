@@ -21,8 +21,7 @@ from app.core.node_credentials import NodeCredentialManager
 from app.core.db import Base, get_db
 from app.core.enums import NodeStatus
 from app.core.principal import NodePrincipal
-from app.models.file import ProviderInventoryORM
-from app.models.data_plane import NodeDataPlaneStatusORM
+from app.models.data_plane import NodeDataPlaneStatusORM, ProviderInventoryORM
 from app.models.node import NodeORM
 from app.models.resource_pool import (
     NodeCapabilityORM,
@@ -39,7 +38,6 @@ from app.repositories.resource_pool_repo import (
     ResourcePoolMemberRepository,
     ResourcePoolRepository,
 )
-from app.services.provider_selection_service import ProviderSelectionService
 from app.services.resource_pool_service import NodeNotFoundError, ResourcePoolService
 
 
@@ -191,100 +189,6 @@ class ResourcePoolServiceTests(unittest.IsolatedAsyncioTestCase):
                 "disk.bytes",
                 NodeCapabilityUpsert(capacity_value=1),
             )
-
-    async def test_transfer_provider_selection_honors_enabled_pool_membership(self) -> None:
-        self.node.status = NodeStatus.HEALTHY
-        node_b = NodeORM(
-            node_id="node-b",
-            name="Node B",
-            ip_address="203.0.113.11",
-            region="GB",
-            status=NodeStatus.HEALTHY,
-        )
-        self.session.add(node_b)
-        await self.session.flush()
-
-        pool = await self.service.create_pool(
-            ResourcePoolCreate(name="Transfer providers", pool_type=ResourcePoolType.STORAGE)
-        )
-        await self.service.upsert_member(
-            pool.pool_id,
-            "node-a",
-            ResourcePoolMemberUpsert(enabled=True, allocation_ratio=1.0),
-        )
-        now = datetime.utcnow()
-        self.session.add(
-            NodeDataPlaneStatusORM(
-                node_id="node-a",
-                sequence=1,
-                release_sha256="a" * 64,
-                process_id=123,
-                process_started_at_unix=1_700_000_000,
-                server_received_at=now,
-                modes_json='["provider"]',
-                reported_up=True,
-                provider_status="healthy",
-                consumer_status="disabled",
-                promotion_status="disabled",
-                provider_verified_up=True,
-                consumer_verified_up=False,
-                promotion_verified_up=False,
-                provider_verified_at=now,
-            )
-        )
-        await self.session.flush()
-
-        inventory = [
-            ProviderInventoryORM(
-                inventory_id="inv-node-a",
-                provider_id="node-a",
-                content_hash="sha256:" + "a" * 64,
-                protocols="http_range",
-                current_load=0.0,
-                failure_count=0,
-                success_count=0,
-                reputation_score=1.0,
-                status="available",
-                declared_sequence=1,
-                declared_release_sha256="a" * 64,
-                declared_process_id=123,
-                declared_process_started_at_unix=1_700_000_000,
-            ),
-            ProviderInventoryORM(
-                inventory_id="inv-node-b",
-                provider_id="node-b",
-                content_hash="sha256:" + "a" * 64,
-                protocols="http_range",
-                current_load=0.0,
-                failure_count=0,
-                success_count=0,
-                reputation_score=1.0,
-                status="available",
-                declared_sequence=1,
-                declared_release_sha256="b" * 64,
-                declared_process_id=123,
-                declared_process_started_at_unix=1_700_000_000,
-            ),
-        ]
-        selector = ProviderSelectionService(NodeRepository(self.session))
-        scored, rejected = await selector.score_inventory_with_rejections(
-            inventory,
-            constraints={"resource_pool_id": pool.pool_id},
-        )
-
-        self.assertEqual([item.inventory.provider_id for item in scored], ["node-a"])
-        self.assertEqual(
-            [(item.inventory.provider_id, item.reason_code) for item in rejected],
-            [("node-b", "resource_pool_mismatch")],
-        )
-
-        await self.service.update_pool(pool.pool_id, ResourcePoolUpdate(enabled=False))
-        scored, rejected = await selector.score_inventory_with_rejections(
-            inventory,
-            constraints={"resource_pool_id": pool.pool_id},
-        )
-        self.assertEqual(scored, [])
-        self.assertEqual({item.reason_code for item in rejected}, {"resource_pool_mismatch"})
 
 
 class ResourcePoolSchemaTests(unittest.TestCase):

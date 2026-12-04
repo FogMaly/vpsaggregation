@@ -9,8 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import NodeStatus
 from app.core.node_egress_policy import node_egress_rejection, node_roles
-from app.models.data_plane import NodeDataPlaneStatusORM
-from app.models.file import ProviderInventoryORM
+from app.models.data_plane import NodeDataPlaneStatusORM, ProviderInventoryORM
 from app.models.network import NetworkIdentityORM
 from app.models.node import NodeORM
 from app.models.resource_pool import ResourcePoolMemberORM, ResourcePoolORM

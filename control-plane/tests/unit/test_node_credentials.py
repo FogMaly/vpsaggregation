@@ -12,8 +12,7 @@ from app import models  # noqa: F401
 from app.core.db import Base
 from app.core.node_credentials import NodeCredentialManager
 from app.models.node import NodeCreate
-from app.models.data_plane import NodeDataPlaneStatusORM
-from app.models.file import ProviderInventoryORM
+from app.models.data_plane import NodeDataPlaneStatusORM, ProviderInventoryORM
 from app.repositories.event_repo import EventRepository
 from app.repositories.node_repo import NodeRepository
 from app.services.node_service import NodeService

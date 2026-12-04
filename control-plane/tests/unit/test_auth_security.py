@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
-from app.api.routes import files, nodes, remote_exec, strategies, transfers
+from app.api.routes import nodes, remote_exec, strategies
 from app.core.auth import (
     AdminPrincipal,
     AUTHENTICATION_ERROR,
@@ -26,9 +26,7 @@ from app.core.principal import (
     resolve_node_principal,
 )
 from app.core.node_credentials import NodeCredentialManager
-from app.models.file import ProviderInventoryCreate
 from app.models.node import NodeInstallResult
-from app.models.transfer import TransferReportCreate, TransferRequestCreate
 from app.services.node_service import NodeService
 from app.services.remote_exec_service import RemoteExecService
 
@@ -565,65 +563,6 @@ class NodeRouteOwnershipTests(SecuritySettingsMixin, unittest.IsolatedAsyncioTes
                     principal=NodePrincipal(node_id="node-a"),
                     service=SimpleNamespace(claim_next=AsyncMock()),
                 )
-
-    async def test_transfer_request_rejects_another_consumer_id(self):
-        payload = TransferRequestCreate(
-            consumer_id="node-b",
-            content_hash="sha256:0123456789abcdef",
-        )
-        with self.assertRaises(HTTPException) as raised:
-            await transfers.create_request(
-                payload=payload,
-                auto_plan=True,
-                principal=NodePrincipal(node_id="node-a"),
-                service=SimpleNamespace(),
-            )
-        self.assertEqual(raised.exception.status_code, 403)
-
-    async def test_provider_inventory_rejects_another_provider_id(self):
-        payload = ProviderInventoryCreate(content_hash="sha256:0123456789abcdef")
-        with self.assertRaises(HTTPException) as raised:
-            await files.declare_inventory(
-                provider_id="node-b",
-                payload=payload,
-                plan_pending=False,
-                principal=NodePrincipal(node_id="node-a"),
-                service=SimpleNamespace(),
-                transfer_service=SimpleNamespace(),
-            )
-        self.assertEqual(raised.exception.status_code, 403)
-
-    async def test_admin_cannot_impersonate_provider_inventory(self):
-        payload = ProviderInventoryCreate(content_hash="sha256:0123456789abcdef")
-        with self.assertRaises(HTTPException) as raised:
-            await files.declare_inventory(
-                provider_id="node-a",
-                payload=payload,
-                plan_pending=False,
-                principal=NodePrincipal(node_id=None, is_admin=True),
-                service=SimpleNamespace(),
-                transfer_service=SimpleNamespace(),
-            )
-        self.assertEqual(raised.exception.status_code, 403)
-
-    async def test_report_participant_must_match_principal_and_plan_consumer(self):
-        class TransferServiceStub:
-            async def get_plan(self, plan_id):
-                return SimpleNamespace(consumer_id="node-b")
-
-        payload = TransferReportCreate(
-            plan_id="plan-a",
-            participant_id="node-a",
-            success=True,
-        )
-        with self.assertRaises(HTTPException) as raised:
-            await transfers.create_report(
-                plan_id="plan-a",
-                payload=payload,
-                principal=NodePrincipal(node_id="node-a"),
-                service=TransferServiceStub(),
-            )
-        self.assertEqual(raised.exception.status_code, 403)
 
 
 class RemoteExecTests(SecuritySettingsMixin, unittest.IsolatedAsyncioTestCase):

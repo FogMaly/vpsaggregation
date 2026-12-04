@@ -10,11 +10,12 @@ direct flow:
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 
 from app.core.config import settings
 from app.services.provider_cert_service import ProviderCertificateError, load_ca_certificate_pem
@@ -402,7 +403,7 @@ fi
 
 ENDPOINT="$(normalize_endpoint "$ENDPOINT")"
 CONTROL_BASE="${ENDPOINT%/api}"
-AGENT_DOWNLOAD_URL="$CONTROL_BASE/install-agent.py"
+AGENT_DOWNLOAD_URL="$CONTROL_BASE/api/install-agent.py"
 
 CURL_OPTS=(-fsSL --connect-timeout 10 --max-time 30)
 if [[ "$ALLOW_INSECURE" == "true" ]]; then
@@ -636,29 +637,22 @@ echo "Status:    curl -fsSL $CONTROL_BASE/install-node.sh | sudo bash -s -- --st
 '''
 
 
-_PROVIDER_AGENT_ALLOWLIST = frozenset(
-    {
-        "__init__.py",
-        "data_endpoint_policy.py",
-        "provider_reverse.py",
-        "provider_runtime.py",
-        "provider_server.py",
-        "provider_sync.py",
-        "tailscale_localapi.py",
-        "transfer_auth.py",
-    }
-)
-
-
-def _locate_provider_agent_module(filename: str) -> Path:
-    if filename not in _PROVIDER_AGENT_ALLOWLIST:
-        raise FileNotFoundError(filename)
+def _locate_provider_binary() -> Path:
+    """Locate the static linux-x86_64-musl Rust `fognas-provider` binary for direct relay installs."""
+    configured = os.environ.get("VPSAGG_PROVIDER_BIN_PATH", "").strip()
+    candidates: list[Path] = []
+    if configured:
+        candidates.append(Path(configured))
     here = Path(__file__).resolve()
-    agent_dir = here.parents[2] / "agent"
-    candidate = agent_dir / filename
-    if candidate.is_file():
-        return candidate
-    raise FileNotFoundError(f"app/agent/{filename} not found")
+    for parent in here.parents:
+        candidates.append(parent / "rust" / "dist" / "linux-x86_64-musl" / "fognas-provider")
+        candidates.append(parent / "rust" / "target" / "x86_64-unknown-linux-musl" / "release" / "fognas-provider")
+    candidates.append(Path("/var/lib/vpsaggregation/bin/fognas-provider"))
+    candidates.append(Path("/opt/vpsaggregation/bin/fognas-provider"))
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError("fognas-provider binary not found")
 
 
 PROVIDER_INSTALL_SCRIPT = r'''#!/usr/bin/env bash
@@ -670,48 +664,46 @@ NODE_TOKEN=""
 NODE_TOKEN_SOURCE=""
 PUBLIC_HOST=""
 TLS_PORT="18444"
-BIND_PORT="18180"
 PROVIDER_ROOT="/srv/fognas-provider"
 CERT_SOURCE=""
 KEY_SOURCE=""
 CA_SOURCE=""
+BINARY_URL=""
+BINARY_SHA256=""
 REGION=""
 NODE_NAME="$(hostname 2>/dev/null || echo fognas-provider)"
 ENROLLMENT_KEY=""
 ENROLLMENT_KEY_SOURCE=""
-TAGS="external_provider"
-ALLOW_UPLOAD_OPT_IN="false"
 START_SERVICE="true"
 ACTION="install"
 
-APP_ROOT="${FOGNAS_PROVIDER_APP_ROOT:-/opt/fognas-provider}"
+BIN_PATH="${FOGNAS_PROVIDER_BIN:-/usr/local/bin/fognas-provider}"
 ETC_DIR="${FOGNAS_PROVIDER_ETC_DIR:-/etc/fognas-provider}"
 SYSTEMD_DIR="${VPSAGG_SYSTEMD_DIR:-/etc/systemd/system}"
 AGENT_CONFIG_FILE="${VPSAGG_AGENT_CONFIG_DIR:-/etc/vpsaggregation-agent}/config.json"
 AGENT_STATE_FILE="${VPSAGG_AGENT_STATE_DIR:-/var/lib/vpsaggregation-agent}/state.json"
 
 ENV_FILE="$ETC_DIR/provider.env"
-TLS_ENV_FILE="$ETC_DIR/tls.env"
 CERT_FILE="$ETC_DIR/server.crt"
 KEY_FILE="$ETC_DIR/server.key"
 CA_FILE="$ETC_DIR/ca.crt"
 PROVIDER_USER="${FOGNAS_PROVIDER_USER:-fognas-provider}"
-TLS_USER="${FOGNAS_TLS_USER:-fognas-tls}"
 PROVIDER_UNIT="$SYSTEMD_DIR/fognas-provider.service"
-TLS_UNIT="$SYSTEMD_DIR/fognas-provider-tls.service"
+LEGACY_TLS_UNIT="$SYSTEMD_DIR/fognas-provider-tls.service"
+LEGACY_DROPIN="$SYSTEMD_DIR/fognas-provider.service.d/60-fognas-rust.conf"
 
 usage() {
   cat <<'EOF'
-FogNAS Public-IP External Transport Node Installer (direct_https, zero Tailscale)
+FogNAS Rust Relay Provider Installer (fognas-provider, direct TLS, --disable-v1)
 
 Usage:
   Install on a Linux host that already has /etc/vpsaggregation-agent/config.json:
     bash install-provider.sh -e https://v.fogidc.com/api --public-host <IP_OR_DOMAIN> \
-      --cert /path/server.crt --key /path/server.key [--ca-file /path/ca.crt]
+      [--cert /path/server.crt --key /path/server.key --ca-file /path/ca.crt]
 
   Or register + install in one step using an enrollment key or per-node token:
     bash install-provider.sh -e https://v.fogidc.com/api --token-stdin --node-id <ID> \
-      --public-host <IP_OR_DOMAIN> --cert /path/server.crt --key /path/server.key
+      --public-host <IP_OR_DOMAIN>
 
 Options:
   -e, --endpoint URL           Control-plane URL (e.g. https://v.fogidc.com/api)
@@ -723,17 +715,17 @@ Options:
       --enrollment-key-stdin   Read enrollment key privately from terminal
       --public-host HOST       Public IP or DNS hostname reachable on --tls-port
       --tls-port PORT          Public HTTPS port (default: 18444)
-      --bind-port PORT         Loopback HTTP port (default: 18180)
-      --root DIR               Export & upload staging directory (default: /srv/fognas-provider)
+      --root DIR               Relay spill/state directory (default: /srv/fognas-provider)
       --cert PATH              Path to TLS certificate PEM (installed to /etc/fognas-provider/server.crt)
       --key PATH               Path to TLS private key PEM (installed to /etc/fognas-provider/server.key)
       --ca-file PATH           Optional FogNAS private CA PEM (installed to /etc/fognas-provider/ca.crt)
-      --region CODE            Region code when registering a new node (e.g. JP, US, HK, CN)
+      --binary-url URL         Override URL for fognas-provider Linux musl binary
+      --binary-sha256 HEX      Expected SHA-256 hex digest (auto-fetched if omitted)
+      --region CODE            Region code when registering a new node (e.g. JP, US, HK, FR)
       --node-name NAME         Display name when registering a new node
-      --allow-upload           Tag node with upload_provider so CN/home nodes may join direct upload
-      --no-start               Install files without starting systemd services
-      --status                 Print provider runtime and TLS gateway status
-      --uninstall              Stop and remove fognas-provider systemd services (preserves data root)
+      --no-start               Install files without starting systemd service
+      --status                 Print provider runtime status
+      --uninstall              Stop and remove fognas-provider systemd service (preserves data root)
   -h, --help                   Show this help
 EOF
 }
@@ -749,14 +741,14 @@ while [[ $# -gt 0 ]]; do
     --enrollment-key-stdin) ENROLLMENT_KEY_SOURCE="tty"; shift ;;
     --public-host) PUBLIC_HOST="${2:-}"; shift 2 ;;
     --tls-port) TLS_PORT="${2:-18444}"; shift 2 ;;
-    --bind-port) BIND_PORT="${2:-18180}"; shift 2 ;;
     --root) PROVIDER_ROOT="${2:-/srv/fognas-provider}"; shift 2 ;;
     --cert) CERT_SOURCE="${2:-}"; shift 2 ;;
     --key) KEY_SOURCE="${2:-}"; shift 2 ;;
     --ca-file) CA_SOURCE="${2:-}"; shift 2 ;;
+    --binary-url) BINARY_URL="${2:-}"; shift 2 ;;
+    --binary-sha256) BINARY_SHA256="${2:-}"; shift 2 ;;
     --region) REGION="${2:-}"; shift 2 ;;
     --node-name) NODE_NAME="${2:-}"; shift 2 ;;
-    --allow-upload) ALLOW_UPLOAD_OPT_IN="true"; shift ;;
     --no-start) START_SERVICE="false"; shift ;;
     --status) ACTION="status"; shift ;;
     --uninstall) ACTION="uninstall"; shift ;;
@@ -796,18 +788,17 @@ read_secret_file() {
 }
 
 show_status() {
-  echo "=== FogNAS External Transport Provider Status ==="
-  echo "App root:  $APP_ROOT"
+  echo "=== FogNAS Rust Relay Provider Status ==="
+  echo "Binary:    $BIN_PATH ($(test -x "$BIN_PATH" && echo present || echo missing))"
   echo "Env file:  $ENV_FILE ($(test -f "$ENV_FILE" && echo present || echo missing))"
   echo "TLS cert:  $CERT_FILE ($(test -f "$CERT_FILE" && echo present || echo missing))"
   if command -v systemctl >/dev/null 2>&1; then
     systemctl is-active fognas-provider.service || true
-    systemctl is-active fognas-provider-tls.service || true
   fi
-  if curl --noproxy '*' -fsS --max-time 3 "http://127.0.0.1:${BIND_PORT}/agent/health" >/dev/null 2>&1; then
-    echo "Loopback health: OK (127.0.0.1:${BIND_PORT})"
+  if curl --noproxy '*' -fsSk --max-time 3 "https://127.0.0.1:${TLS_PORT}/agent/health" >/dev/null 2>&1; then
+    echo "Health:    OK (https://127.0.0.1:${TLS_PORT})"
   else
-    echo "Loopback health: UNREACHABLE (127.0.0.1:${BIND_PORT})"
+    echo "Health:    UNREACHABLE (https://127.0.0.1:${TLS_PORT})"
   fi
 }
 
@@ -815,12 +806,12 @@ uninstall_provider() {
   if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now fognas-provider-tls.service fognas-provider.service >/dev/null 2>&1 || true
   fi
-  rm -f "$PROVIDER_UNIT" "$TLS_UNIT"
+  rm -f "$PROVIDER_UNIT" "$LEGACY_TLS_UNIT" "$LEGACY_DROPIN"
   if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
   fi
-  rm -rf "$APP_ROOT"
-  echo "FogNAS provider services removed (data root preserved at $PROVIDER_ROOT)."
+  rm -f "$BIN_PATH"
+  echo "FogNAS Rust relay provider removed (data root preserved at $PROVIDER_ROOT)."
 }
 
 if [[ "$ACTION" == "status" ]]; then
@@ -838,12 +829,9 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 
-command -v python3 >/dev/null 2>&1 || { echo "python3 (3.9+) is required." >&2; exit 1; }
-if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; then
-  echo "python3 3.9 or newer is required (found $(python3 -V 2>&1))." >&2
-  exit 1
-fi
 command -v curl >/dev/null 2>&1 || { echo "curl is required." >&2; exit 1; }
+command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 1; }
+command -v python3 >/dev/null 2>&1 || { echo "python3 (3.9+) is required." >&2; exit 1; }
 
 if [[ "$NODE_TOKEN_SOURCE" == "tty" ]]; then
   NODE_TOKEN="$(read_secret_tty 'Enter per-node X-Node-Token: ')"
@@ -855,7 +843,6 @@ if [[ "$ENROLLMENT_KEY_SOURCE" == "tty" ]]; then
   ENROLLMENT_KEY="$(read_secret_tty 'Enter enrollment key: ')"
 fi
 
-# Read existing agent config/state if present to reuse endpoint, node_id, and node_token
 if [[ -f "$AGENT_CONFIG_FILE" || -f "$AGENT_STATE_FILE" ]]; then
   read -r EXISTING_ENDPOINT EXISTING_NODE_ID EXISTING_TOKEN < <(
     python3 - "$AGENT_CONFIG_FILE" "$AGENT_STATE_FILE" <<'PY'
@@ -883,7 +870,6 @@ fi
 ENDPOINT="$(normalize_endpoint "$ENDPOINT")"
 CONTROL_BASE="${ENDPOINT%/api}"
 
-# Optional: register/install the heartbeat agent first when enrollment key is supplied
 if [[ -n "$ENROLLMENT_KEY" && -z "$NODE_TOKEN" ]]; then
   TMP_AGENT_INSTALLER="$(mktemp /tmp/fognas-install-node.XXXXXX.sh)"
   trap 'rm -f "$TMP_AGENT_INSTALLER"' EXIT
@@ -892,7 +878,7 @@ if [[ -n "$ENROLLMENT_KEY" && -z "$NODE_TOKEN" ]]; then
   KEY_TMP="$(mktemp /tmp/fognas-enroll-key.XXXXXX)"
   chmod 0600 "$KEY_TMP"
   printf '%s' "$ENROLLMENT_KEY" >"$KEY_TMP"
-  AGENT_ARGS=(-e "$ENDPOINT" --enrollment-key-file "$KEY_TMP" --roles "provider" --node-name "$NODE_NAME")
+  AGENT_ARGS=(-e "$ENDPOINT" --enrollment-key-file "$KEY_TMP" --roles "data,provider,egress" --node-name "$NODE_NAME")
   [[ -n "$NODE_ID" ]] && AGENT_ARGS+=(--node-id "$NODE_ID")
   [[ -n "$REGION" ]] && AGENT_ARGS+=(--region "$REGION")
   [[ -n "$PUBLIC_HOST" ]] && AGENT_ARGS+=(--ip "$PUBLIC_HOST")
@@ -915,7 +901,7 @@ if [[ -z "$NODE_ID" || -z "$NODE_TOKEN" ]]; then
 fi
 
 if [[ -z "$PUBLIC_HOST" ]]; then
-  echo "ERROR: --public-host <PUBLIC_IP_OR_DOMAIN> is required for public-IP direct_https mode." >&2
+  echo "ERROR: --public-host <PUBLIC_IP_OR_DOMAIN> is required for direct_https mode." >&2
   exit 2
 fi
 
@@ -945,11 +931,10 @@ ensure_system_user() {
 }
 
 ensure_system_user "$PROVIDER_USER"
-ensure_system_user "$TLS_USER"
 
-install -d -m 0755 "$APP_ROOT/app/agent"
 install -d -m 0755 "$ETC_DIR"
 install -d -o "$PROVIDER_USER" -g "$PROVIDER_USER" -m 0750 "$PROVIDER_ROOT"
+install -d -o "$PROVIDER_USER" -g "$PROVIDER_USER" -m 0700 "$PROVIDER_ROOT/.fognas_relay"
 
 STAGE_DIR="$(mktemp -d /tmp/fognas-provider-stage.XXXXXX)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
@@ -957,7 +942,7 @@ trap 'rm -rf "$STAGE_DIR"' EXIT
 if [[ -n "$CA_SOURCE" ]]; then
   install -o root -g root -m 0644 "$CA_SOURCE" "$CA_FILE"
 elif [[ ! -f "$CA_FILE" ]]; then
-  if curl --noproxy '*' -fsSL "$CONTROL_BASE/provider-ca.crt" -o "$STAGE_DIR/ca.crt" 2>/dev/null; then
+  if curl --noproxy '*' -fsSL "$CONTROL_BASE/api/provider-ca.crt" -o "$STAGE_DIR/ca.crt" 2>/dev/null; then
     install -o root -g root -m 0644 "$STAGE_DIR/ca.crt" "$CA_FILE"
   fi
 fi
@@ -966,7 +951,7 @@ if [[ -n "$CERT_SOURCE" ]]; then
   install -o root -g root -m 0644 "$CERT_SOURCE" "$CERT_FILE"
 fi
 if [[ -n "$KEY_SOURCE" ]]; then
-  install -o root -g "$TLS_USER" -m 0640 "$KEY_SOURCE" "$KEY_FILE"
+  install -o root -g "$PROVIDER_USER" -m 0640 "$KEY_SOURCE" "$KEY_FILE"
 fi
 
 if [[ ! -f "$CERT_FILE" || ! -f "$KEY_FILE" ]]; then
@@ -1004,7 +989,7 @@ PY
   if [[ "$HTTP_CODE" != "200" ]]; then
     echo "ERROR: Automatic certificate signing failed (HTTP ${HTTP_CODE})." >&2
     if [[ "$HTTP_CODE" == "403" ]]; then
-      echo "Hint: First add node '${NODE_ID}' to an enabled 'storage' resource pool on ${CONTROL_BASE}, then re-run." >&2
+      echo "Hint: First add node '${NODE_ID}' to an enabled 'egress' (for role=data) or 'storage' resource pool on ${CONTROL_BASE}, then re-run." >&2
     elif [[ "$HTTP_CODE" == "503" ]]; then
       echo "Hint: Online CA signing is disabled on the control plane; issue certs offline with control-plane/scripts/issue_provider_cert.py and pass --cert / --key." >&2
     fi
@@ -1023,43 +1008,44 @@ PY
   openssl verify -CAfile "$STAGE_DIR/ca.crt" "$STAGE_DIR/server.crt" >/dev/null
   install -o root -g root -m 0644 "$STAGE_DIR/ca.crt" "$CA_FILE"
   install -o root -g root -m 0644 "$STAGE_DIR/server.crt" "$CERT_FILE"
-  install -o root -g "$TLS_USER" -m 0640 "$STAGE_DIR/server.key" "$KEY_FILE"
+  install -o root -g "$PROVIDER_USER" -m 0640 "$STAGE_DIR/server.key" "$KEY_FILE"
 fi
 
-# Ensure strict ownership on pre-existing key/cert even on reconfigure
-chown root:"$TLS_USER" "$KEY_FILE"
+chown root:"$PROVIDER_USER" "$KEY_FILE"
 chmod 0640 "$KEY_FILE"
 chown root:root "$CERT_FILE"
 chmod 0644 "$CERT_FILE"
 
-MODULES=(
-  "__init__.py"
-  "data_endpoint_policy.py"
-  "provider_runtime.py"
-  "provider_server.py"
-  "provider_sync.py"
-  "tailscale_localapi.py"
-  "transfer_auth.py"
-)
+# Download Rust fognas-provider binary and verify SHA-256 before installing
+RESOLVED_BIN_URL="${BINARY_URL:-$CONTROL_BASE/api/provider-bin/fognas-provider}"
+echo "Downloading Rust fognas-provider binary from $RESOLVED_BIN_URL ..."
+curl --noproxy '*' -fsSL --max-time 180 "$RESOLVED_BIN_URL" -o "$STAGE_DIR/fognas-provider"
+if [[ -z "$BINARY_SHA256" ]]; then
+  SHA_URL="${RESOLVED_BIN_URL}.sha256"
+  BINARY_SHA256="$(curl --noproxy '*' -fsSL --max-time 30 "$SHA_URL" | awk '{print $1}')"
+fi
+if [[ ! "$BINARY_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  echo "ERROR: Invalid or missing SHA-256 digest for fognas-provider binary." >&2
+  exit 3
+fi
+echo "${BINARY_SHA256}  $STAGE_DIR/fognas-provider" | sha256sum -c --quiet
+install -o root -g root -m 0755 "$STAGE_DIR/fognas-provider" "${BIN_PATH}.new"
+"${BIN_PATH}.new" --help >/dev/null
+if [[ -f "$BIN_PATH" ]]; then
+  cp -p "$BIN_PATH" "${BIN_PATH}.prev"
+fi
+mv -f "${BIN_PATH}.new" "$BIN_PATH"
 
-printf '' >"$APP_ROOT/app/__init__.py"
-chmod 0644 "$APP_ROOT/app/__init__.py"
-for mod in "${MODULES[@]}"; do
-  curl --noproxy '*' -fsSL "$CONTROL_BASE/provider-agent/$mod" -o "$STAGE_DIR/$mod"
-  python3 -m py_compile "$STAGE_DIR/$mod"
-  install -o root -g root -m 0644 "$STAGE_DIR/$mod" "$APP_ROOT/app/agent/$mod"
-done
-
-# Provider runtime env (contains X-Node-Token; readable ONLY by root and fognas-provider)
 cat >"$ENV_FILE" <<EOF
-VPSAGG_DATA_PLANE_MODES=provider
 VPSAGG_CONTROL_URL=$ENDPOINT
 VPSAGG_NODE_ID=$NODE_ID
 VPSAGG_NODE_TOKEN=$NODE_TOKEN
 VPSAGG_PROVIDER_ROOT=$PROVIDER_ROOT
 VPSAGG_PROVIDER_ENDPOINT=$ENDPOINT_BASE
-VPSAGG_PROVIDER_BIND_HOST=127.0.0.1
-VPSAGG_PROVIDER_BIND_PORT=$BIND_PORT
+VPSAGG_PROVIDER_BIND_HOST=0.0.0.0
+VPSAGG_PROVIDER_BIND_PORT=$TLS_PORT
+VPSAGG_TLS_CERT_FILE=$CERT_FILE
+VPSAGG_TLS_KEY_FILE=$KEY_FILE
 EOF
 if [[ -f "$CA_FILE" ]]; then
   echo "VPSAGG_PROVIDER_CA_FILE=$CA_FILE" >>"$ENV_FILE"
@@ -1067,21 +1053,15 @@ fi
 chown root:"$PROVIDER_USER" "$ENV_FILE"
 chmod 0640 "$ENV_FILE"
 
-# TLS proxy env (contains ZERO node token; readable ONLY by root and fognas-tls)
-cat >"$TLS_ENV_FILE" <<EOF
-VPSAGG_PROVIDER_BIND_HOST=127.0.0.1
-VPSAGG_PROVIDER_BIND_PORT=$BIND_PORT
-VPSAGG_TLS_LISTEN_HOST=0.0.0.0
-VPSAGG_TLS_LISTEN_PORT=$TLS_PORT
-VPSAGG_TLS_CERT_FILE=$CERT_FILE
-VPSAGG_TLS_KEY_FILE=$KEY_FILE
-EOF
-chown root:"$TLS_USER" "$TLS_ENV_FILE"
-chmod 0640 "$TLS_ENV_FILE"
+# Retire any legacy Python TLS proxy unit or old drop-in
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl disable --now fognas-provider-tls.service >/dev/null 2>&1 || true
+fi
+rm -f "$LEGACY_TLS_UNIT" "$LEGACY_DROPIN"
 
 cat >"$PROVIDER_UNIT" <<EOF
 [Unit]
-Description=FogNAS External Transport Provider (direct_https loopback)
+Description=FogNAS Rust Relay Provider (relay-v2, direct TLS :${TLS_PORT})
 After=network-online.target
 Wants=network-online.target
 
@@ -1089,10 +1069,8 @@ Wants=network-online.target
 Type=simple
 User=$PROVIDER_USER
 Group=$PROVIDER_USER
-WorkingDirectory=$APP_ROOT
-Environment=PYTHONPATH=$APP_ROOT
 EnvironmentFile=$ENV_FILE
-ExecStart=/usr/bin/python3 -m app.agent.provider_runtime serve
+ExecStart=$BIN_PATH --release-sha256= --disable-v1
 Restart=always
 RestartSec=3s
 TimeoutStopSec=15s
@@ -1101,8 +1079,7 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=$PROVIDER_ROOT
-InaccessiblePaths=$KEY_FILE $TLS_ENV_FILE
+ReadWritePaths=$PROVIDER_ROOT $PROVIDER_ROOT/.fognas_relay
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
@@ -1110,98 +1087,63 @@ RestrictSUIDSGID=true
 CapabilityBoundingSet=
 AmbientCapabilities=
 UMask=0077
-LimitNOFILE=65536
+LimitNOFILE=65535
+MemoryHigh=384M
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
-cat >"$TLS_UNIT" <<EOF
-[Unit]
-Description=FogNAS External Transport Provider TLS Gateway (:${TLS_PORT})
-After=fognas-provider.service network-online.target
-Wants=fognas-provider.service
-
-[Service]
-Type=simple
-User=$TLS_USER
-Group=$TLS_USER
-WorkingDirectory=$APP_ROOT
-Environment=PYTHONPATH=$APP_ROOT
-EnvironmentFile=$TLS_ENV_FILE
-ExecStart=/usr/bin/python3 -m app.agent.provider_runtime tls-proxy
-Restart=always
-RestartSec=3s
-TimeoutStopSec=15s
-NoNewPrivileges=true
-PrivateTmp=true
-PrivateDevices=true
-ProtectHome=true
-ProtectSystem=strict
-InaccessiblePaths=$ENV_FILE $PROVIDER_ROOT
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-CapabilityBoundingSet=
-AmbientCapabilities=
-UMask=0077
-LimitNOFILE=65536
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-chmod 0644 "$PROVIDER_UNIT" "$TLS_UNIT"
+chmod 0644 "$PROVIDER_UNIT"
 
 if [[ "$START_SERVICE" == "true" ]] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload
-  systemctl enable --now fognas-provider.service fognas-provider-tls.service
-  systemctl restart fognas-provider.service fognas-provider-tls.service
+  systemctl enable --now fognas-provider.service
+  systemctl restart fognas-provider.service
+
+  PROBE_CURL=(curl --noproxy '*' -sS --max-time 5)
+  PROBE_BASE="https://127.0.0.1:${TLS_PORT}"
+  if [[ -f "$CA_FILE" && "$PUBLIC_HOST" != *:* ]]; then
+    PROBE_CURL+=(--cacert "$CA_FILE" --resolve "${PUBLIC_HOST}:${TLS_PORT}:127.0.0.1")
+    PROBE_BASE="https://${PUBLIC_HOST}:${TLS_PORT}"
+  else
+    PROBE_CURL+=(-k)
+  fi
 
   READY="false"
-  V1_ENABLED="true"
   for _ in $(seq 1 20); do
-    HEALTH_JSON="$(curl --noproxy '*' -fsS --max-time 3 "http://127.0.0.1:${BIND_PORT}/agent/health" 2>/dev/null || true)"
-    if [[ -n "$HEALTH_JSON" ]] && printf '%s' "$HEALTH_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("upload_capable") is True or d.get("relay_v2") is True' 2>/dev/null; then
-      if printf '%s' "$HEALTH_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("upload_capable") is False' 2>/dev/null; then
-        V1_ENABLED="false"
-      fi
+    HEALTH_JSON="$("${PROBE_CURL[@]}" -f "${PROBE_BASE}/agent/health" 2>/dev/null || true)"
+    if [[ -n "$HEALTH_JSON" ]] && printf '%s' "$HEALTH_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("relay_v2") is True' 2>/dev/null; then
       READY="true"
       break
     fi
     sleep 1
   done
   if [[ "$READY" != "true" ]]; then
-    echo "ERROR: fognas-provider failed local health check on 127.0.0.1:${BIND_PORT}" >&2
+    echo "ERROR: fognas-provider failed health check on ${PROBE_BASE}/agent/health (expected relay_v2=true)" >&2
     exit 4
   fi
-  PROBE_CODE="$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${BIND_PORT}/agent/files/probe" || true)"
-  if [[ "$V1_ENABLED" == "false" ]]; then
-    if [[ "$PROBE_CODE" != "410" ]]; then
-      echo "ERROR: expected HTTP 410 on retired v1 probe (--disable-v1), got ${PROBE_CODE}" >&2
-      exit 5
-    fi
-    R2_PROBE_CODE="$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${BIND_PORT}/agent/v2/relay/probe/chunks/0" || true)"
-    if [[ "$R2_PROBE_CODE" != "401" ]]; then
-      echo "ERROR: expected HTTP 401 on unauthenticated relay-v2 probe, got ${R2_PROBE_CODE}" >&2
-      exit 5
-    fi
-  elif [[ "$PROBE_CODE" != "401" ]]; then
-    echo "ERROR: expected HTTP 401 on unauthenticated probe, got ${PROBE_CODE}" >&2
+
+  PROBE_CODE="$("${PROBE_CURL[@]}" -o /dev/null -w '%{http_code}' "${PROBE_BASE}/agent/files/probe" || true)"
+  if [[ "$PROBE_CODE" != "410" ]]; then
+    echo "ERROR: expected HTTP 410 on retired v1 probe (--disable-v1), got ${PROBE_CODE}" >&2
+    exit 5
+  fi
+
+  R2_PROBE_CODE="$("${PROBE_CURL[@]}" -o /dev/null -w '%{http_code}' "${PROBE_BASE}/agent/v2/relay/probe/chunks/0" || true)"
+  if [[ "$R2_PROBE_CODE" != "401" ]]; then
+    echo "ERROR: expected HTTP 401 on unauthenticated relay-v2 probe, got ${R2_PROBE_CODE}" >&2
     exit 5
   fi
 fi
 
-echo "=== FogNAS External Transport Provider Installed ==="
+echo "=== FogNAS Rust Relay Provider Installed ==="
 echo "Node ID:       $NODE_ID"
 echo "Public URL:    $ENDPOINT_BASE"
+echo "Binary:        $BIN_PATH (sha256: ${BINARY_SHA256})"
 echo "Data root:     $PROVIDER_ROOT (owner: $PROVIDER_USER)"
-echo "TLS gateway:   :$TLS_PORT (owner: $TLS_USER, isolated from node token)"
-echo "Next step:     Ensure node '$NODE_ID' is enabled in a 'storage' resource pool on $CONTROL_BASE."
-if [[ "$ALLOW_UPLOAD_OPT_IN" == "true" ]]; then
-  echo "Upload opt-in: Have an administrator add tag 'upload_provider' (plus 'allow_cn_egress' for CN nodes) via PATCH /api/nodes/${NODE_ID}."
-fi
+echo "Next step:     Ensure node '$NODE_ID' is enabled in an 'egress' (for role=data) or 'storage' resource pool on $CONTROL_BASE."
 '''
 
 
@@ -1223,7 +1165,7 @@ async def download_provider_ca_cert() -> Response:
 @router.get("/install-provider.sh")
 @router.get("/api/install-provider.sh", include_in_schema=False)
 async def install_provider_script() -> Response:
-    """Return the Linux public-IP external transport provider installer (direct_https)."""
+    """Return the Linux Rust relay provider installer (direct TLS, --disable-v1)."""
     return Response(
         content=PROVIDER_INSTALL_SCRIPT,
         media_type="text/x-shellscript; charset=utf-8",
@@ -1231,18 +1173,38 @@ async def install_provider_script() -> Response:
     )
 
 
-@router.get("/provider-agent/{filename}")
-@router.get("/api/provider-agent/{filename}", include_in_schema=False)
-async def download_provider_agent_module(filename: str) -> Response:
-    """Serve strictly allowlisted stdlib provider agent modules for node bootstrap."""
+@router.get("/provider-bin/fognas-provider")
+@router.get("/api/provider-bin/fognas-provider", include_in_schema=False)
+async def download_provider_binary() -> FileResponse:
+    """Stream the compiled Rust `fognas-provider` static Linux musl binary."""
     try:
-        mod_path = _locate_provider_agent_module(filename)
-        content = mod_path.read_text(encoding="utf-8")
+        bin_path = _locate_provider_binary()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="fognas-provider binary not available on control plane") from exc
+    return FileResponse(
+        path=str(bin_path),
+        media_type="application/octet-stream",
+        filename="fognas-provider",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/provider-bin/fognas-provider.sha256")
+@router.get("/api/provider-bin/fognas-provider.sha256", include_in_schema=False)
+async def download_provider_binary_sha256() -> Response:
+    """Return the SHA-256 checksum line for the served `fognas-provider` binary."""
+    try:
+        bin_path = _locate_provider_binary()
+        h = hashlib.sha256()
+        with bin_path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(chunk)
+        digest = h.hexdigest()
     except (FileNotFoundError, OSError) as exc:
-        raise HTTPException(status_code=404, detail="Provider agent module not found") from exc
+        raise HTTPException(status_code=404, detail="fognas-provider binary not available on control plane") from exc
     return Response(
-        content=content,
-        media_type="text/x-python; charset=utf-8",
+        content=f"{digest}  fognas-provider\n",
+        media_type="text/plain; charset=utf-8",
         headers={"Cache-Control": "no-store"},
     )
 

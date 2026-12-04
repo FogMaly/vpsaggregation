@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.agent.transfer_auth import issue_upload_token
-from app.api.routes.desktop import RelayV2CompleteRequest
+from app.api.routes.relay_v2 import RelayV2CompleteRequest
 from app.services.relay_v2_service import RelayV2ProviderBinding, RelayV2SessionStore
 
 FIXTURE = (

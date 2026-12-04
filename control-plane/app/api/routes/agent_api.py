@@ -7,7 +7,6 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.routes.transfers import get_transfer_service
 from app.core.agent_auth import (
     AgentPrincipal,
     authenticate_agent_api_key,
@@ -34,13 +33,6 @@ from app.models.agent_api import (
     AgentReadinessResponse,
     AgentResourcePoolResponse,
     AgentRelayRegionResponse,
-    AgentTransferFailure,
-    AgentTransferMetrics,
-    AgentTransferOverviewResponse,
-    AgentTransferPlan,
-    AgentTransferProvider,
-    AgentTransferReport,
-    AgentTransferRequest,
 )
 from app.models.agent_operation import AgentIntentCreate, AgentIntentKind, AgentOperationResponse
 from app.models.resource_pool import ResourcePoolType
@@ -68,7 +60,6 @@ from app.services.overlay_service import (
     OverlayUnavailableError,
     OverlayUpstreamError,
 )
-from app.services.transfer_service import TransferService
 
 
 router = APIRouter(
@@ -116,10 +107,6 @@ def get_agent_operation_service(db: AsyncSession = Depends(get_db)) -> AgentOper
 
 def get_agent_overlay_service() -> OverlayService:
     return OverlayService()
-
-
-def get_agent_transfer_service(db: AsyncSession = Depends(get_db)) -> TransferService:
-    return get_transfer_service(db)
 
 
 def _overlay_http_error(exc: OverlayServiceError) -> HTTPException:
@@ -285,30 +272,6 @@ async def list_agent_resource_pools(
         offset=offset,
     )
     return [AgentResourcePoolResponse.model_validate(pool) for pool in pools]
-
-
-@router.get(
-    "/transfers/overview",
-    response_model=AgentTransferOverviewResponse,
-    dependencies=[Depends(require_agent_scopes("transfer:read"))],
-)
-async def get_agent_transfer_overview(
-    limit: int = Query(20, ge=1, le=100),
-    service: TransferService = Depends(get_agent_transfer_service),
-) -> AgentTransferOverviewResponse:
-    overview = await service.get_overview(limit=limit)
-    return AgentTransferOverviewResponse(
-        metrics=AgentTransferMetrics.model_validate(overview.metrics),
-        failures=[AgentTransferFailure.model_validate(item) for item in overview.failures],
-        providers=[AgentTransferProvider.model_validate(item) for item in overview.providers],
-        recent_requests=[
-            AgentTransferRequest.model_validate(item) for item in overview.recent_requests
-        ],
-        recent_plans=[AgentTransferPlan.model_validate(item) for item in overview.recent_plans],
-        recent_reports=[
-            AgentTransferReport.model_validate(item) for item in overview.recent_reports
-        ],
-    )
 
 
 @router.get(

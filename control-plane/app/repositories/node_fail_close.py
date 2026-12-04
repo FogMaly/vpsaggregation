@@ -12,8 +12,7 @@ from datetime import datetime
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.data_plane import NodeDataPlaneStatusORM
-from app.models.file import ProviderInventoryORM
+from app.models.data_plane import NodeDataPlaneStatusORM, ProviderInventoryORM
 from app.models.network import NetworkRouteORM, NetworkServiceORM, RelayRegionORM
 from app.models.node import NodeORM
 from app.models.remote_exec import RemoteExecTaskORM

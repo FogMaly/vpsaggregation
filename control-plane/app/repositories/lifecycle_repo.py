@@ -7,8 +7,7 @@ from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.models.data_plane import NodeDataPlaneStatusORM
-from app.models.file import ProviderInventoryORM
+from app.models.data_plane import NodeDataPlaneStatusORM, ProviderInventoryORM
 from app.models.lifecycle import LifecycleMutationGuardORM, LifecycleMutationORM
 from app.models.network import (
     NetworkEnrollmentORM,

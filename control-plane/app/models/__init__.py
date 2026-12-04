@@ -1,111 +1,25 @@
 """
 Pydantic models and SQLAlchemy ORM models for the control plane.
 """
-from app.models.distribution import DistributionTaskORM
-from app.models.landing import FileLandingORM, FileLandingResponse
 from app.models.admin import AdminAccountORM
-from app.models.node import (
-    NodeCreate,
-    NodeHeartbeatUpdate,
-    NodeInstallResult,
-    NodeMetricHistoryResponse,
-    NodeMetricSampleORM,
-    NodeMetricSampleResponse,
-    NodeProbeResult,
-    NodeProbeTaskResponse,
-    NodeORM,
-    NodeRegistrationResponse,
-    NodeResponse,
-    NodeUpdate,
+from app.models.agent_operation import AgentIntentBudgetORM, AgentOperationORM
+from app.models.background_job import BackgroundJobORM, BackgroundJobResourceORM
+from app.models.client_command import (
+    ClientCommandCreate,
+    ClientCommandORM,
+    ClientCommandResponse,
+    ClientCommandResultSubmit,
 )
-from app.models.runtime import RuntimeORM
-from app.models.decision import DecisionORM, DecisionCreate, DecisionResponse
-from app.models.ingress import IngressORM, IngressCreate, IngressUpdate, IngressResponse
-from app.models.event import EventORM, EventCreate, EventResponse
-from app.models.remote_exec import (
-    RemoteExecTaskORM,
-    RemoteExecCreate,
-    RemoteExecResult,
-    RemoteExecTaskResponse,
-    RemoteExecAgentTask,
-)
-from app.models.file import (
-    FileManifestORM,
-    FileManifestCreate,
-    FileManifestResponse,
-    FileAvailabilityResponse,
-    ProviderAvailabilitySummary,
+from app.models.data_plane import (
+    NodeDataPlaneStatusORM,
+    NodeDataPlaneStatusReport,
+    NodeDataPlaneStatusResponse,
     ProviderInventoryORM,
-    ProviderInventoryCreate,
-    ProviderInventoryUpdate,
-    ProviderInventoryResponse,
-    ProviderReputationORM,
-    ProviderReputationResponse,
-    ProviderProfileResponse,
-    StorageBackupFileSummary,
-    StorageOverviewMetrics,
-    StorageOverviewResponse,
 )
-from app.models.strategy import (
-    TransferStrategyORM,
-    TransferStrategyAuditORM,
-    TransferStrategyWeights,
-    TransferStrategyCreate,
-    TransferStrategyResponse,
-    TransferStrategyAuditResponse,
-    TransferStrategyListResponse,
-)
-from app.models.transfer import (
-    DownloadPlanORM,
-    DownloadPlanResponse,
-    TransferCandidateImpact,
-    TransferCandidatePreviewCreate,
-    TransferCandidateProvider,
-    TransferCandidateResponse,
-    TransferChunkORM,
-    TransferChunkProgressCreate,
-    TransferChunkResponse,
-    TransferFailureSummary,
-    TransferOverviewMetrics,
-    TransferOverviewResponse,
-    TransferPlanActionCreate,
-    TransferPlanClaimCreate,
-    TransferPlanPreviewResponse,
-    TransferProviderSummary,
-    TransferRejectedProvider,
-    TransferReportCreate,
-    TransferReportORM,
-    TransferReportResponse,
-    TransferRequestBySearchCreate,
-    TransferRequestCreate,
-    TransferRequestORM,
-    TransferRequestResponse,
-    TransferStrategyImpactItem,
-    TransferStrategyImpactResponse,
-)
-from app.models.resource_pool import (
-    NodeCapabilityORM,
-    NodeCapabilityResponse,
-    NodeCapabilityUpsert,
-    ResourcePoolCreate,
-    ResourcePoolMemberORM,
-    ResourcePoolMemberResponse,
-    ResourcePoolMemberUpsert,
-    ResourcePoolORM,
-    ResourcePoolResponse,
-    ResourcePoolType,
-    ResourcePoolUpdate,
-)
-from app.models.storage_connector import (
-    StorageConnectorCreate,
-    StorageConnectorCredentials,
-    StorageConnectorKind,
-    StorageConnectorORM,
-    StorageConnectorResponse,
-    StorageConnectorStatus,
-    StorageConnectorTestResponse,
-    StorageConnectorUpdate,
-)
+from app.models.decision import DecisionCreate, DecisionORM, DecisionResponse
+from app.models.event import EventCreate, EventORM, EventResponse
+from app.models.ingress import IngressCreate, IngressORM, IngressResponse, IngressUpdate
+from app.models.lifecycle import LifecycleMutationGuardORM, LifecycleMutationORM
 from app.models.network import (
     NetworkEnrollmentORM,
     NetworkIdentityORM,
@@ -120,34 +34,68 @@ from app.models.network import (
     NetworkServiceORM,
     RelayRegionORM,
 )
+from app.models.network_domain import (
+    NetworkDomainActivationORM,
+    NetworkDomainConfigORM,
+    NetworkDomainDNSMutationORM,
+)
 from app.models.network_probe import (
     NetworkPathTransitionORM,
     NetworkProbeBudgetORM,
     NetworkProbeSampleORM,
     NetworkProbeTaskORM,
 )
-from app.models.agent_operation import AgentIntentBudgetORM, AgentOperationORM
-from app.models.lifecycle import LifecycleMutationGuardORM, LifecycleMutationORM
-from app.models.network_domain import (
-    NetworkDomainActivationORM,
-    NetworkDomainConfigORM,
-    NetworkDomainDNSMutationORM,
+from app.models.node import (
+    NodeCreate,
+    NodeHeartbeatUpdate,
+    NodeInstallResult,
+    NodeMetricHistoryResponse,
+    NodeMetricSampleORM,
+    NodeMetricSampleResponse,
+    NodeORM,
+    NodeProbeResult,
+    NodeProbeTaskResponse,
+    NodeRegistrationResponse,
+    NodeResponse,
+    NodeUpdate,
 )
-from app.models.data_plane import (
-    NodeDataPlaneStatusORM,
-    NodeDataPlaneStatusReport,
-    NodeDataPlaneStatusResponse,
+from app.models.remote_exec import (
+    RemoteExecAgentTask,
+    RemoteExecCreate,
+    RemoteExecResult,
+    RemoteExecTaskORM,
+    RemoteExecTaskResponse,
 )
-from app.models.background_job import (
-    BackgroundJobORM,
-    BackgroundJobResourceORM,
+from app.models.resource_pool import (
+    NodeCapabilityORM,
+    NodeCapabilityResponse,
+    NodeCapabilityUpsert,
+    ResourcePoolCreate,
+    ResourcePoolMemberORM,
+    ResourcePoolMemberResponse,
+    ResourcePoolMemberUpsert,
+    ResourcePoolORM,
+    ResourcePoolResponse,
+    ResourcePoolType,
+    ResourcePoolUpdate,
+)
+from app.models.runtime import RuntimeORM
+from app.models.strategy import (
+    TransferStrategyAuditORM,
+    TransferStrategyAuditResponse,
+    TransferStrategyCreate,
+    TransferStrategyListResponse,
+    TransferStrategyORM,
+    TransferStrategyResponse,
+    TransferStrategyWeights,
 )
 
 __all__ = [
-    "FileLandingORM",
-    "FileLandingResponse",
     "AdminAccountORM",
-    "DistributionTaskORM",
+    "ClientCommandORM",
+    "ClientCommandCreate",
+    "ClientCommandResponse",
+    "ClientCommandResultSubmit",
     "NodeORM",
     "NodeMetricSampleORM",
     "RuntimeORM",
@@ -155,19 +103,12 @@ __all__ = [
     "IngressORM",
     "EventORM",
     "RemoteExecTaskORM",
-    "FileManifestORM",
     "ProviderInventoryORM",
-    "ProviderReputationORM",
-    "TransferRequestORM",
-    "DownloadPlanORM",
-    "TransferChunkORM",
-    "TransferReportORM",
     "TransferStrategyORM",
     "TransferStrategyAuditORM",
     "ResourcePoolORM",
     "ResourcePoolMemberORM",
     "NodeCapabilityORM",
-    "StorageConnectorORM",
     "NetworkEnrollmentORM",
     "NetworkIdentityORM",
     "NetworkLinkORM",
@@ -217,45 +158,11 @@ __all__ = [
     "RemoteExecResult",
     "RemoteExecTaskResponse",
     "RemoteExecAgentTask",
-    "FileManifestCreate",
-    "FileManifestResponse",
-    "FileAvailabilityResponse",
-    "ProviderAvailabilitySummary",
-    "ProviderInventoryCreate",
-    "ProviderInventoryUpdate",
-    "ProviderInventoryResponse",
-    "ProviderReputationResponse",
-    "ProviderProfileResponse",
-    "StorageBackupFileSummary",
-    "StorageOverviewMetrics",
-    "StorageOverviewResponse",
-    "TransferRequestCreate",
-    "TransferRequestBySearchCreate",
-    "TransferRequestResponse",
-    "DownloadPlanResponse",
-    "TransferChunkResponse",
-    "TransferChunkProgressCreate",
-    "TransferPlanPreviewResponse",
-    "TransferPlanClaimCreate",
-    "TransferPlanActionCreate",
-    "TransferReportCreate",
-    "TransferReportResponse",
-    "TransferOverviewResponse",
-    "TransferProviderSummary",
-    "TransferFailureSummary",
-    "TransferOverviewMetrics",
     "TransferStrategyListResponse",
     "TransferStrategyResponse",
     "TransferStrategyAuditResponse",
     "TransferStrategyCreate",
     "TransferStrategyWeights",
-    "TransferCandidateResponse",
-    "TransferCandidateImpact",
-    "TransferCandidatePreviewCreate",
-    "TransferCandidateProvider",
-    "TransferRejectedProvider",
-    "TransferStrategyImpactItem",
-    "TransferStrategyImpactResponse",
     "ResourcePoolType",
     "ResourcePoolCreate",
     "ResourcePoolUpdate",
@@ -264,11 +171,4 @@ __all__ = [
     "ResourcePoolMemberResponse",
     "NodeCapabilityUpsert",
     "NodeCapabilityResponse",
-    "StorageConnectorKind",
-    "StorageConnectorStatus",
-    "StorageConnectorCredentials",
-    "StorageConnectorCreate",
-    "StorageConnectorUpdate",
-    "StorageConnectorResponse",
-    "StorageConnectorTestResponse",
 ]

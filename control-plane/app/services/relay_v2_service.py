@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
+import re
 import secrets
 import threading
 import time
@@ -23,6 +25,26 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Optional
+
+_SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
+
+
+class RelayV2ValidationError(ValueError):
+    """Domain validation error for relay-v2 payloads."""
+
+    def __init__(self, message: str, *, status_code: int = 422) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def normalize_content_hash(raw: str) -> str:
+    value = str(raw or "").strip().lower()
+    if not _SHA256_RE.fullmatch(value):
+        raise RelayV2ValidationError(
+            "content_hash must match sha256:<64 hex chars>",
+            status_code=422,
+        )
+    return value
 
 MIB = 1024 * 1024
 DEFAULT_RELAY_V2_TTL_SECONDS = 1800
@@ -291,7 +313,7 @@ class RelayV2Session:
 
 @dataclass
 class RelayV2Fetch:
-    """A device asking the storage device that holds a verified copy to push it over relay-v2."""
+    """A client-to-client transfer job: source client pushes a local file to target client over relay-v2."""
 
     fetch_id: str
     requester_node_id: str
@@ -300,6 +322,8 @@ class RelayV2Fetch:
     size_bytes: int
     file_name: str
     source_path: str
+    target_folder: Optional[str] = None
+    initiated_by: Optional[str] = None
     status: str = "queued"  # queued -> claimed -> sending -> landed | failed
     created_at: datetime = field(default_factory=datetime.utcnow)
     claimed_at: Optional[datetime] = None
@@ -310,11 +334,14 @@ class RelayV2Fetch:
     def source_payload(self) -> dict[str, Any]:
         return {
             "fetch_id": self.fetch_id,
+            "transfer_job_id": self.fetch_id,
             "content_hash": self.content_hash,
             "size_bytes": self.size_bytes,
             "file_name": self.file_name,
             "source_path": self.source_path,
             "requester_node_id": self.requester_node_id,
+            "target_node_id": self.requester_node_id,
+            "target_folder": self.target_folder,
         }
 
 
@@ -481,6 +508,10 @@ class RelayV2SessionStore:
         with self._lock:
             self._consumer_seen[consumer_id] = now or datetime.utcnow()
 
+    def consumer_last_seen(self, consumer_id: str) -> Optional[datetime]:
+        with self._lock:
+            return self._consumer_seen.get(consumer_id)
+
     def consumer_online(
         self,
         consumer_id: str,
@@ -493,6 +524,45 @@ class RelayV2SessionStore:
         if seen is None:
             return False
         return (now or datetime.utcnow()) - seen <= timedelta(seconds=within_seconds)
+
+    def list_sessions(
+        self,
+        *,
+        status_filter: Optional[str] = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        self.reap_expired()
+        cap = max(1, min(int(limit), 500))
+        with self._lock:
+            rows = sorted(self._sessions.values(), key=lambda s: s.created_at, reverse=True)
+            if status_filter:
+                wanted = status_filter.strip().lower()
+                if wanted == "live":
+                    rows = [s for s in rows if s.status in LIVE_RELAY_V2_STATUSES]
+                else:
+                    rows = [s for s in rows if s.status == wanted]
+            out: list[dict[str, Any]] = []
+            for s in rows[:cap]:
+                payload = s.status_payload()
+                payload["uploader_node_id"] = s.uploader_node_id
+                payload["provider_ids"] = [p.provider_id for p in s.providers]
+                payload["total_chunks"] = s.total_chunks
+                payload["chunk_size"] = s.chunk_size
+                payload["created_at"] = s.created_at.isoformat() + "Z"
+                payload["expires_at"] = s.expires_at.isoformat() + "Z"
+                out.append(payload)
+            return out
+
+    def active_sessions_by_provider(self) -> dict[str, int]:
+        self.reap_expired()
+        counts: dict[str, int] = {}
+        with self._lock:
+            for s in self._sessions.values():
+                if s.status not in LIVE_RELAY_V2_STATUSES:
+                    continue
+                for p in s.providers:
+                    counts[p.provider_id] = counts.get(p.provider_id, 0) + 1
+        return counts
 
     def reap_expired(self, now: Optional[datetime] = None) -> int:
         ts = now or datetime.utcnow()
@@ -687,10 +757,12 @@ class RelayV2SessionStore:
         *,
         requester_node_id: str,
         source_node_id: str,
-        content_hash: str,
-        size_bytes: int,
+        content_hash: str = "",
+        size_bytes: int = 0,
         file_name: str,
         source_path: str,
+        target_folder: Optional[str] = None,
+        initiated_by: Optional[str] = None,
     ) -> RelayV2Fetch:
         now = datetime.utcnow()
         self._reap_fetches(now)
@@ -699,9 +771,11 @@ class RelayV2SessionStore:
             requester_node_id=requester_node_id,
             source_node_id=source_node_id,
             content_hash=content_hash,
-            size_bytes=int(size_bytes),
+            size_bytes=max(0, int(size_bytes)),
             file_name=file_name,
             source_path=source_path,
+            target_folder=target_folder,
+            initiated_by=initiated_by,
             created_at=now,
         )
         with self._lock:
@@ -710,6 +784,41 @@ class RelayV2SessionStore:
                     self._fetches.pop(k, None)
             self._fetches[fetch.fetch_id] = fetch
         return fetch
+
+    def update_fetch_metadata(
+        self,
+        fetch_id: str,
+        *,
+        size_bytes: Optional[int] = None,
+        content_hash: Optional[str] = None,
+        file_name: Optional[str] = None,
+    ) -> Optional[RelayV2Fetch]:
+        with self._lock:
+            f = self._fetches.get(fetch_id)
+            if f is None:
+                return None
+            if size_bytes is not None and size_bytes > 0:
+                f.size_bytes = int(size_bytes)
+            if content_hash:
+                f.content_hash = content_hash
+            if file_name:
+                f.file_name = file_name
+            return f
+
+    def list_fetches(
+        self,
+        *,
+        node_id: Optional[str] = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        self._reap_fetches(datetime.utcnow())
+        cap = max(1, min(int(limit), 500))
+        with self._lock:
+            rows = sorted(self._fetches.values(), key=lambda f: f.created_at, reverse=True)
+            if node_id:
+                rows = [f for f in rows if node_id in {f.source_node_id, f.requester_node_id}]
+            ids = [f.fetch_id for f in rows[:cap]]
+        return [p for fid in ids if (p := self.fetch_status_payload(fid)) is not None]
 
     def get_fetch(self, fetch_id: str) -> Optional[RelayV2Fetch]:
         self._reap_fetches(datetime.utcnow())
@@ -762,12 +871,16 @@ class RelayV2SessionStore:
                     self._finish_fetch(f, sess.status, sess.error, now)
             return {
                 "fetch_id": f.fetch_id,
+                "transfer_job_id": f.fetch_id,
                 "status": f.status,
                 "content_hash": f.content_hash,
                 "size_bytes": f.size_bytes,
                 "file_name": f.file_name,
                 "source_node_id": f.source_node_id,
                 "requester_node_id": f.requester_node_id,
+                "target_node_id": f.requester_node_id,
+                "target_folder": f.target_folder,
+                "initiated_by": f.initiated_by,
                 "transfer_id": f.transfer_id,
                 "bytes_transferred": sess.bytes_transferred if sess else 0,
                 "avg_mbps": sess.avg_mbps if sess else 0.0,
@@ -832,7 +945,60 @@ class RelayV2SessionStore:
             self._provider_perf.clear()
 
 
+class RelayRuntimePolicy:
+    """Global runtime concurrency & rate defaults for relay-v2 orchestration."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._overrides: dict[str, Any] = {}
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            ov = dict(self._overrides)
+        env_par = max(1, min(16, int(os.getenv("CP_RELAY_V2_PROVIDER_PARALLELISM", "4") or 4)))
+        env_max_prov = max(1, min(32, int(os.getenv("CP_RELAY_V2_MAX_PROVIDERS", "8") or 8)))
+        return {
+            "default_provider_parallelism_cap": int(ov.get("default_provider_parallelism_cap", env_par)),
+            "default_max_providers": int(ov.get("default_max_providers", env_max_prov)),
+            "default_tail_mirror_ratio": float(ov.get("default_tail_mirror_ratio", 0.10)),
+            "global_rate_limit_mbps": ov.get("global_rate_limit_mbps"),
+        }
+
+    def update(
+        self,
+        *,
+        default_provider_parallelism_cap: Optional[int] = None,
+        default_max_providers: Optional[int] = None,
+        default_tail_mirror_ratio: Optional[float] = None,
+        global_rate_limit_mbps: Optional[float] = None,
+        clear_global_rate_limit: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if default_provider_parallelism_cap is not None:
+                self._overrides["default_provider_parallelism_cap"] = max(
+                    1, min(16, int(default_provider_parallelism_cap))
+                )
+            if default_max_providers is not None:
+                self._overrides["default_max_providers"] = max(
+                    1, min(32, int(default_max_providers))
+                )
+            if default_tail_mirror_ratio is not None:
+                self._overrides["default_tail_mirror_ratio"] = max(
+                    0.0, min(0.25, float(default_tail_mirror_ratio))
+                )
+            if clear_global_rate_limit:
+                self._overrides.pop("global_rate_limit_mbps", None)
+            elif global_rate_limit_mbps is not None:
+                self._overrides["global_rate_limit_mbps"] = max(1.0, float(global_rate_limit_mbps))
+        return self.snapshot()
+
+    def clear(self) -> None:
+        with self._lock:
+            self._overrides.clear()
+
+
 relay_v2_store = RelayV2SessionStore()
 relay_v2_probe_cache = ProviderProbeCache()
+relay_v2_policy = RelayRuntimePolicy()
 # Serializes init for one (content, target) so concurrent duplicates find the first session.
 relay_v2_init_locks = KeyedAsyncLocks()

@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -62,6 +62,54 @@ class NodeDataPlaneStatusORM(Base):
     stale_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ProviderInventoryORM(Base):
+    """Legacy/optional provider inventory & endpoint-hint table retained for fail-closed lifecycle cleanup."""
+
+    __tablename__ = "provider_inventory"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider_id",
+            "content_hash",
+            name="uq_provider_inventory_provider_content",
+        ),
+        CheckConstraint(
+            "status <> 'available' OR ("
+            "declared_sequence IS NOT NULL AND "
+            "declared_release_sha256 IS NOT NULL AND "
+            "declared_process_id IS NOT NULL AND "
+            "declared_process_started_at_unix IS NOT NULL)",
+            name="ck_provider_inventory_available_generation",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    inventory_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    provider_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    content_hash: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    available_chunks_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    protocols: Mapped[str] = mapped_column(String(256), nullable=False, default="http_range")
+    endpoint_hint: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    max_bandwidth_mbps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    current_load: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    success_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reputation_score: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, index=True)
+    last_failure_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_success_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    cooldown_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="available", index=True)
+    unavailable_reason: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    unavailable_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    declared_sequence: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    declared_release_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    declared_process_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    declared_process_started_at_unix: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    metadata_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
 
 
 class NodeDataPlaneStatusReport(BaseModel):

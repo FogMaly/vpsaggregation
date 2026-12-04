@@ -72,6 +72,12 @@ class EventType(str, Enum):
     CLEANUP_RUN = "cleanup_run"
     SYSTEM_STARTUP = "system_startup"
     SYSTEM_SHUTDOWN = "system_shutdown"
+    CLIENT_COMMAND_CREATED = "client_command_created"
+    CLIENT_COMMAND_FINISHED = "client_command_finished"
+    CLIENT_TRANSFER_CREATED = "client_transfer_created"
+    RELAY_DRAINED = "relay_drained"
+    RELAY_UNDRAINED = "relay_undrained"
+    RELAY_POLICY_UPDATED = "relay_policy_updated"
 
 
 class Direction(str, Enum):

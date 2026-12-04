@@ -11,7 +11,6 @@ from app.agent.data_endpoint_policy import (
     is_safe_data_endpoint,
     is_safe_provider_bind_host,
 )
-from app.agent.provider_server import serve
 
 
 def test_data_endpoint_transport_is_fail_closed() -> None:
@@ -71,11 +70,8 @@ def test_endpoint_path_type_is_derived_from_url() -> None:
     assert data_endpoint_transport_security("http://203.0.113.2/file") == "unprotected"
 
 
-def test_cleartext_provider_bind_is_limited_to_wireguard_or_loopback(tmp_path) -> None:
+def test_cleartext_provider_bind_is_limited_to_wireguard_or_loopback() -> None:
     assert is_safe_provider_bind_host("127.0.0.1")
     assert is_safe_provider_bind_host("100.96.0.2")
     assert not is_safe_provider_bind_host("0.0.0.0")
     assert not is_safe_provider_bind_host("10.0.0.2")
-
-    with pytest.raises(ValueError, match="loopback or a literal Overlay IP"):
-        serve(tmp_path, host="0.0.0.0", port=0, token="local-test-token")

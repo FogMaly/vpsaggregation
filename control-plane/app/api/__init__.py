@@ -12,13 +12,10 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import (
     agent_api,
-    agent_distribution,
     auth,
+    clients,
     data_plane,
     decisions,
-    desktop,
-    distributions,
-    files,
     ingress,
     install,
     komari,
@@ -27,11 +24,11 @@ from app.api.routes import (
     network_probes,
     nodes,
     overlay,
+    relay_v2,
+    relays,
     remote_exec,
     resource_pools,
-    storage_connectors,
     strategies,
-    transfers,
 )
 from app.core.auth import ADMIN_BROWSER_COOKIE_NAME
 from app.core.config import LOCAL_ENVIRONMENTS, settings
@@ -220,13 +217,15 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Node-Token", "X-Request-ID"],
     )
 
-    # Core routers (enterprise IAM, SCIM, security_audit, agent_v2, device_enrollments stripped)
+    # Core routers (desktop/v1 transfer/file-index/storage-connectors removed per platform split)
     app.include_router(agent_api.router)
     app.include_router(auth.router)
     app.include_router(auth.router, prefix="/api")
+    # D12 bug fix: register /api/nodes/self/* BEFORE /api/nodes/{node_id}/* so
+    # POST /api/nodes/self/provider-certificate is never shadowed by the admin route.
+    app.include_router(data_plane.router, prefix="/api")
     app.include_router(nodes.router)
     app.include_router(nodes.router, prefix="/api")
-    app.include_router(data_plane.router, prefix="/api")
     app.include_router(network.router, prefix="/api")
     app.include_router(network_domain.router, prefix="/api")
     app.include_router(network_probes.router, prefix="/api")
@@ -234,29 +233,22 @@ def create_app() -> FastAPI:
     app.include_router(remote_exec.router, prefix="/api")
     app.include_router(komari.router)
     app.include_router(komari.router, prefix="/api")
-    app.include_router(files.router)
-    app.include_router(files.router, prefix="/api")
-    app.include_router(files.providers_router)
-    app.include_router(files.providers_router, prefix="/api")
-    app.include_router(transfers.router)
-    app.include_router(transfers.router, prefix="/api")
-    app.include_router(desktop.router, prefix="/api")
-    app.include_router(distributions.router, prefix="/api")
+    app.include_router(relay_v2.router, prefix="/api")
+    app.include_router(relay_v2.legacy_router, prefix="/api")
+    app.include_router(clients.router, prefix="/api")
+    app.include_router(relays.router, prefix="/api")
     app.include_router(strategies.router)
     app.include_router(strategies.router, prefix="/api")
     app.include_router(resource_pools.router)
     app.include_router(resource_pools.router, prefix="/api")
     app.include_router(resource_pools.capabilities_router)
     app.include_router(resource_pools.capabilities_router, prefix="/api")
-    app.include_router(storage_connectors.router)
-    app.include_router(storage_connectors.router, prefix="/api")
     app.include_router(overlay.router, prefix="/api")
     app.include_router(decisions.router)
     app.include_router(decisions.router, prefix="/api")
     app.include_router(ingress.router)
     app.include_router(ingress.router, prefix="/api")
     app.include_router(install.router)
-    app.include_router(agent_distribution.router)
 
     @app.get("/health")
     async def health_check():
