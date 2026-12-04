@@ -1,0 +1,52 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "tailscaled-local-proxy",
+      "listen": "127.0.0.1",
+      "listen_port": 20808
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "headscale-control-tunnel",
+      "server": "n.fogidc.com",
+      "server_port": 443,
+      "uuid": "__CONTROL_TUNNEL_UUID__",
+      "tls": {
+        "enabled": true,
+        "server_name": "n.fogidc.com"
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/_vpsaggregation/control/v1"
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "inbound": "tailscaled-local-proxy",
+        "domain": "n.fogmaly.top",
+        "port": 443,
+        "action": "route",
+        "outbound": "headscale-control-tunnel"
+      },
+      {
+        "inbound": "tailscaled-local-proxy",
+        "action": "route",
+        "outbound": "direct"
+      }
+    ],
+    "final": "direct"
+  }
+}

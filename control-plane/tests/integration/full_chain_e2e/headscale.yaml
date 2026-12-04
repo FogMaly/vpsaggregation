@@ -1,0 +1,59 @@
+server_url: https://headscale:8443
+listen_addr: 0.0.0.0:8443
+metrics_listen_addr: 127.0.0.1:9090
+grpc_listen_addr: 127.0.0.1:50443
+grpc_allow_insecure: false
+tls_cert_path: /run/secrets/headscale.crt
+tls_key_path: /run/secrets/headscale.key
+
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+    write_ahead_log: true
+
+policy:
+  mode: file
+  path: /etc/headscale/policy.hujson
+
+dns:
+  magic_dns: false
+  base_domain: full-chain.invalid
+  override_local_dns: false
+  nameservers:
+    global: []
+    split: {}
+
+derp:
+  server:
+    enabled: true
+    region_id: 998
+    region_code: full-chain-lab
+    region_name: VPSAggregation full-chain lab
+    stun_listen_addr: 0.0.0.0:3478
+    private_key_path: /var/lib/headscale/derp_server_private.key
+    automatically_add_embedded_derp_region: true
+    ipv4: 127.0.0.1
+    ipv6: "::1"
+  urls: []
+  paths: []
+  auto_update_enabled: false
+
+node:
+  expiry: 1h
+  ephemeral:
+    inactivity_timeout: 30m
+
+disable_check_updates: true
+
+log:
+  level: info
+  format: text

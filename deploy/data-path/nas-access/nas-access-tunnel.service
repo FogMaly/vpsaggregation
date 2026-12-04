@@ -1,0 +1,12 @@
+[Unit]
+Description=FogNAS private Synology access tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -NT -F /usr/local/etc/fognas-nas-access/ssh.conf fognas-sa6400-reverse
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

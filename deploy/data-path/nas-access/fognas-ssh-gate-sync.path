@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch the FogNAS login gate's SSH openings and bans
+
+[Path]
+PathChanged=/var/lib/private/fognas-nas-login/ssh-allow.json
+PathChanged=/var/lib/private/fognas-nas-login/bans.json
+Unit=fognas-ssh-gate-sync.service
+
+[Install]
+WantedBy=multi-user.target

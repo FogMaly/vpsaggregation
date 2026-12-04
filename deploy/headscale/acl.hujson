@@ -1,0 +1,49 @@
+{
+  // Keep authorization independent from self-reported Agent roles. New nodes
+  // receive only tag:quarantine; the control plane promotes the approved role
+  // after it verifies the PAK, registration method, and device identity.
+  "groups": {
+    "group:operators": ["operator@"],
+    // Use a separate human identity; never use the enrollment/device owner.
+    "group:tag-admins": ["tag-admin@"]
+  },
+
+  "tagOwners": {
+    "tag:quarantine": ["group:tag-admins"],
+    "tag:controller": ["group:tag-admins"],
+    "tag:compute": ["group:tag-admins"],
+    "tag:storage": ["group:tag-admins"],
+    "tag:relay": ["group:tag-admins"],
+    "tag:site-gateway": ["group:tag-admins"]
+  },
+
+  // Grants are deny-by-default. The controller has only the management and
+  // transfer ports used by this repository; data nodes share only the Provider
+  // HTTP/Range port and ICMP diagnostics.
+  "grants": [
+    // Deliberately no grant references tag:quarantine.
+    // Canary nodes initially remain owned by operator@ and receive no role
+    // tag. This narrow rule lets the first real VPS pair prove connectivity
+    // before an independent administrator assigns production tags.
+    {
+      "src": ["group:operators"],
+      "dst": ["group:operators"],
+      "ip": ["tcp:22", "tcp:443", "tcp:18080", "icmp:*"]
+    },
+    {
+      "src": ["group:operators"],
+      "dst": ["tag:controller", "tag:compute", "tag:storage", "tag:relay"],
+      "ip": ["tcp:22", "tcp:443", "tcp:18080", "icmp:*"]
+    },
+    {
+      "src": ["tag:controller"],
+      "dst": ["tag:compute", "tag:storage", "tag:relay"],
+      "ip": ["tcp:22", "tcp:443", "tcp:18080", "icmp:*"]
+    },
+    {
+      "src": ["tag:compute", "tag:storage"],
+      "dst": ["tag:compute", "tag:storage"],
+      "ip": ["tcp:18080", "icmp:*"]
+    }
+  ]
+}

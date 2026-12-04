@@ -1,0 +1,124 @@
+name: ${COMPOSE_PROJECT_NAME:-vpsaggregation-derp}
+
+x-build: &derper-build
+  context: .
+  args:
+    TAILSCALE_VERSION: ${TAILSCALE_VERSION:?Set a reviewed Tailscale release tag, never latest}
+    GO_BUILD_IMAGE: ${GO_BUILD_IMAGE:-golang:1.26.5-alpine}
+    RUNTIME_IMAGE: ${RUNTIME_IMAGE:-alpine:3.22}
+
+x-runtime-security: &runtime-security
+  user: "65532:65532"
+  read_only: true
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  tmpfs:
+    - /tmp:size=16m,mode=1777
+  pids_limit: 256
+  logging:
+    driver: json-file
+    options:
+      max-size: 20m
+      max-file: "5"
+
+services:
+  derper:
+    <<: *runtime-security
+    image: ${DERPER_IMAGE:-vpsaggregation/derper:local}
+    build: *derper-build
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_BIND_SERVICE
+    environment:
+      DERP_HOSTNAME: ${DERP_HOSTNAME:?Set the public TLS hostname}
+    command:
+      - -a=:443
+      - -http-port=80
+      - -stun=true
+      - -stun-port=3478
+      - -hostname=${DERP_HOSTNAME}
+      - -certmode=manual
+      - -certdir=/run/derper-certs
+      - -c=/var/lib/derper/derper.key
+      - -mesh-psk-file=/run/secrets/derp_mesh_psk
+      - -mesh-with=${DERP_MESH_WITH:?Set the other relay hostname in this region}
+      - -verify-client-url=${HEADSCALE_VERIFY_URL:?Set the Headscale HTTPS verify endpoint}
+      - -verify-client-url-fail-open=false
+      - -accept-connection-limit=${DERP_ACCEPT_RATE:-200}
+      - -accept-connection-burst=${DERP_ACCEPT_BURST:-500}
+      - -home=blank
+    volumes:
+      - derper-state:/var/lib/derper
+      - type: bind
+        source: ${DERP_CERT_DIR:?Set the host directory containing hostname.crt and hostname.key}
+        target: /run/derper-certs
+        read_only: true
+    secrets:
+      - derp_mesh_psk
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl --fail --silent --show-error --max-time 5
+          --resolve "$${DERP_HOSTNAME}:443:127.0.0.1"
+          "https://$${DERP_HOSTNAME}/derp/latency-check" >/dev/null
+      interval: 15s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 30s
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+
+  derpprobe:
+    <<: *runtime-security
+    profiles:
+      - monitoring
+    image: ${DERPER_IMAGE:-vpsaggregation/derper:local}
+    build: *derper-build
+    entrypoint:
+      - /usr/local/bin/derpprobe
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      DERPPROBE_PORT: ${DERPPROBE_PORT:-8030}
+    command:
+      - -derp-map=file:///etc/derp/derp-map.json
+      - -listen=127.0.0.1:${DERPPROBE_PORT:-8030}
+      - -region-code=${DERPPROBE_REGION:?Set the local region code}
+      - -mesh-psk-file=/run/secrets/derp_mesh_psk
+      - -interval=${DERPPROBE_INTERVAL:-15s}
+      - -mesh-interval=${DERPPROBE_INTERVAL:-15s}
+      - -stun-interval=${DERPPROBE_INTERVAL:-15s}
+      - -tls-interval=${DERPPROBE_INTERVAL:-15s}
+      - -bw-interval=${DERPPROBE_BW_INTERVAL:-0s}
+    volumes:
+      - type: bind
+        source: ${DERP_MAP_FILE:?Set a reviewed DERP map JSON file}
+        target: /etc/derp/derp-map.json
+        read_only: true
+    secrets:
+      - derp_mesh_psk
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl --fail --silent --show-error --max-time 3
+          "http://127.0.0.1:$${DERPPROBE_PORT}/healthz" >/dev/null
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 10s
+
+secrets:
+  derp_mesh_psk:
+    file: ${DERP_MESH_PSK_FILE:?Set a file readable by UID 65532 containing 64 lowercase hex characters}
+
+volumes:
+  derper-state:

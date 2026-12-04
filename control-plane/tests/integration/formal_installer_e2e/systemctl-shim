@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# The pinned test container does not boot systemd as PID 1. This narrow shim
+# executes the exact units emitted by INSTALL_SCRIPT and records real process
+# identity. It never creates application status or control-plane evidence.
+set -euo pipefail
+umask 077
+
+STATE_DIR=/run/vpsagg-systemctl
+UNIT_DIR=/etc/systemd/system
+mkdir -p "$STATE_DIR"
+chmod 0700 "$STATE_DIR"
+
+normalize_unit() {
+  case "$1" in
+    tailscaled) printf 'tailscaled.service\n' ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+key_for() {
+  normalize_unit "$1" | tr -c 'A-Za-z0-9_.-' '_'
+}
+
+value_from_unit() {
+  local unit="$1" name="$2"
+  sed -n "s/^${name}=//p" "$UNIT_DIR/$unit" | tail -n 1
+}
+
+pid_is_live() {
+  local pid="${1:-}"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null
+}
+
+unit_pid() {
+  local key
+  key="$(key_for "$1")"
+  [[ -f "$STATE_DIR/$key.pid" ]] && cat "$STATE_DIR/$key.pid"
+}
+
+stop_unit() {
+  local unit key pid supervisor
+  unit="$(normalize_unit "$1")"
+  key="$(key_for "$unit")"
+  pid="$(unit_pid "$unit" || true)"
+  supervisor="$(cat "$STATE_DIR/$key.supervisor" 2>/dev/null || true)"
+  if pid_is_live "$pid"; then
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in $(seq 1 80); do
+      pid_is_live "$pid" || break
+      sleep 0.05
+    done
+    pid_is_live "$pid" && kill -KILL "$pid" 2>/dev/null || true
+  fi
+  if pid_is_live "$supervisor"; then
+    kill -TERM "$supervisor" 2>/dev/null || true
+  fi
+  rm -f "$STATE_DIR/$key.pid" "$STATE_DIR/$key.supervisor" "$STATE_DIR/$key.active"
+}
+
+start_data_plane() {
+  local unit="$1" key env_file user group uid gid python_path python_bin entry log child
+  key="$(key_for "$unit")"
+  env_file="$(value_from_unit "$unit" EnvironmentFile)"
+  user="$(value_from_unit "$unit" User)"
+  group="$(value_from_unit "$unit" Group)"
+  uid="$(id -u "$user")"
+  gid="$(getent group "$group" | cut -d: -f3)"
+  python_path="$(sed -n 's/^Environment=PYTHONPATH=//p' "$UNIT_DIR/$unit" | tail -n 1)"
+  read -r python_bin entry < <(value_from_unit "$unit" ExecStart)
+  [[ -f "$env_file" && -n "$user" && -n "$group" && "$uid" != 0 && -n "$gid" && -n "$python_path" && -x "$python_bin" && -f "$entry" ]]
+  log="$STATE_DIR/$key.log"
+  : >"$log"
+  chmod 0600 "$log"
+  (
+    trap '' HUP
+    set -a
+    # systemd reads EnvironmentFile as PID 1 before applying User=/Group=.
+    # shellcheck disable=SC1090
+    . "$env_file"
+    set +a
+    exec setpriv --reuid="$uid" --regid="$gid" --init-groups env \
+      HOME=/var/lib/vpsaggregation-agent/data-plane \
+      SSL_CERT_FILE=/run/secrets/lab-ca.crt \
+      PYTHONPATH="$python_path" \
+      PYTHONDONTWRITEBYTECODE=1 \
+      PYTHONUNBUFFERED=1 \
+      VPSAGG_INVENTORY_INTERVAL_SECONDS=15 \
+      VPSAGG_CONSUMER_INTERVAL_SECONDS=5 \
+      VPSAGG_PROVIDER_TIMEOUT_SECONDS=30 \
+      "$python_bin" "$entry" </dev/null
+  ) >>"$log" 2>&1 &
+  child=$!
+  for _ in $(seq 1 100); do
+    pid_is_live "$child" && break
+    sleep 0.05
+  done
+  if ! pid_is_live "$child"; then
+    wait "$child" 2>/dev/null || true
+    return 1
+  fi
+  printf '%s\n' "$child" >"$STATE_DIR/$key.pid"
+  date +%s%6N >"$STATE_DIR/$key.enter"
+  : >"$STATE_DIR/$key.active"
+}
+
+start_unit() {
+  local unit key exec_start env_assignment
+  unit="$(normalize_unit "$1")"
+  key="$(key_for "$unit")"
+  case "$unit" in
+    tailscaled.service)
+      local tailscaled_pid
+      tailscaled_pid="$(cat /run/tailscale/tailscaled.pid 2>/dev/null || true)"
+      pid_is_live "$tailscaled_pid"
+      printf '%s\n' "$tailscaled_pid" >"$STATE_DIR/$key.pid"
+      date +%s%6N >"$STATE_DIR/$key.enter"
+      : >"$STATE_DIR/$key.active"
+      ;;
+    vpsaggregation-data-plane.service)
+      stop_unit "$unit"
+      start_data_plane "$unit"
+      ;;
+    vpsagg-node.service)
+      exec_start="$(value_from_unit "$unit" ExecStart)"
+      env_assignment="$(value_from_unit "$unit" Environment)"
+      [[ -x "$exec_start" ]]
+      env "$env_assignment" "$exec_start" >"$STATE_DIR/$key.log" 2>&1
+      date +%s%6N >"$STATE_DIR/$key.enter"
+      : >"$STATE_DIR/$key.active"
+      ;;
+    *.timer)
+      date +%s%6N >"$STATE_DIR/$key.enter"
+      : >"$STATE_DIR/$key.active"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+is_active() {
+  local unit key pid
+  unit="$(normalize_unit "$1")"
+  key="$(key_for "$unit")"
+  [[ -f "$STATE_DIR/$key.active" ]] || return 1
+  case "$unit" in
+    *.timer|vpsagg-node.service) return 0 ;;
+  esac
+  pid="$(unit_pid "$unit" || true)"
+  pid_is_live "$pid"
+}
+
+args=()
+for argument in "$@"; do
+  case "$argument" in
+    --no-pager|--full) ;;
+    *) args+=("$argument") ;;
+  esac
+done
+[[ ${#args[@]} -gt 0 ]]
+command="${args[0]}"
+args=("${args[@]:1}")
+
+case "$command" in
+  daemon-reload|reset-failed)
+    exit 0
+    ;;
+  start|restart)
+    for unit in "${args[@]}"; do
+      [[ "$unit" == --* ]] && continue
+      if [[ "$command" == restart ]]; then
+        stop_unit "$unit"
+      fi
+      start_unit "$unit"
+    done
+    ;;
+  stop)
+    for unit in "${args[@]}"; do
+      [[ "$unit" == --* ]] || stop_unit "$unit"
+    done
+    ;;
+  enable)
+    start_now=false
+    for unit in "${args[@]}"; do
+      if [[ "$unit" == --now ]]; then
+        start_now=true
+        continue
+      fi
+      key="$(key_for "$unit")"
+      : >"$STATE_DIR/$key.enabled"
+      if $start_now; then
+        start_unit "$unit"
+      fi
+    done
+    :
+    ;;
+  disable)
+    for unit in "${args[@]}"; do
+      [[ "$unit" == --* ]] && continue
+      key="$(key_for "$unit")"
+      rm -f "$STATE_DIR/$key.enabled"
+    done
+    ;;
+  is-active)
+    unit="${args[-1]}"
+    is_active "$unit"
+    ;;
+  is-enabled)
+    unit="${args[-1]}"
+    key="$(key_for "$unit")"
+    [[ -f "$STATE_DIR/$key.enabled" ]]
+    ;;
+  show)
+    property=""
+    unit=""
+    for argument in "${args[@]}"; do
+      case "$argument" in
+        --property=*) property="${argument#--property=}" ;;
+        --value) ;;
+        *) unit="$argument" ;;
+      esac
+    done
+    key="$(key_for "$unit")"
+    case "$property" in
+      MainPID) unit_pid "$unit" || printf '0\n' ;;
+      ActiveEnterTimestampMonotonic) cat "$STATE_DIR/$key.enter" 2>/dev/null || printf '0\n' ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  status)
+    unit="${args[-1]}"
+    key="$(key_for "$unit")"
+    if is_active "$unit"; then
+      printf '%s active (shim, MainPID=%s)\n' "$(normalize_unit "$unit")" "$(unit_pid "$unit" || true)"
+      exit 0
+    fi
+    printf '%s inactive (shim)\n' "$(normalize_unit "$unit")"
+    tail -n 40 "$STATE_DIR/$key.log" 2>/dev/null || true
+    exit 3
+    ;;
+  *)
+    printf 'unsupported systemctl shim operation: %s\n' "$command" >&2
+    exit 2
+    ;;
+esac

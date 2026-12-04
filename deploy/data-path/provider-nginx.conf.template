@@ -1,0 +1,55 @@
+# Render into the Provider's nginx http context. The certificate private key
+# remains on the Provider. Both listeners below must stay on loopback.
+server {
+    listen 127.0.0.1:18443 ssl;
+    server_name __DATA_HOSTNAME_A__ __DATA_HOSTNAME_B__;
+
+    ssl_certificate /etc/vpsaggregation/data-path/provider-fullchain.pem;
+    ssl_certificate_key /etc/vpsaggregation/data-path/provider-key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+    ssl_session_cache shared:VPSAggDataTLS:10m;
+
+    client_body_timeout 10s;
+    client_header_timeout 10s;
+    send_timeout 65s;
+    gzip off;
+    server_tokens off;
+    # Request headers are deliberately not logged. Transfer reports and the
+    # Provider's bounded rejection codes are the authorization evidence.
+    access_log off;
+
+    if ($is_args != "") {
+        return 404;
+    }
+
+    # Quote the regex: otherwise Nginx parses the quantifier's closing brace
+    # as configuration syntax instead of part of the location expression.
+    location ~ "^/agent/files/sha256:[0-9a-f]{64}$" {
+        limit_except GET HEAD {
+            deny all;
+        }
+
+        proxy_pass http://127.0.0.1:18080;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 65s;
+        proxy_send_timeout 10s;
+        proxy_set_header Connection close;
+        proxy_set_header Host 127.0.0.1:18080;
+        proxy_set_header Accept-Encoding identity;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Range $http_range;
+        proxy_set_header X-VPSAgg-Plan-ID $http_x_vpsagg_plan_id;
+        proxy_set_header X-VPSAgg-Consumer-ID $http_x_vpsagg_consumer_id;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Proto "";
+    }
+
+    location / {
+        return 404;
+    }
+}

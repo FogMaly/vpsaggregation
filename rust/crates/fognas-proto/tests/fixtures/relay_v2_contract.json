@@ -1,0 +1,147 @@
+{
+  "token_params": {
+    "node_secret": "contract-node-secret",
+    "provider_id": "fs-jp-contract",
+    "upload_id": "r2_00112233445566778899",
+    "content_hash": "sha256:abababababababababababababababababababababababababababababababab",
+    "issued_at": 1800000000,
+    "ttl_seconds": 7200
+  },
+  "tokens": {
+    "relay_put": "eyJjaHVua19zaXplIjowLCJjb250ZW50X2hhc2giOiJzaGEyNTY6YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImV4cCI6MTgwMDAwNzIwMCwiaWF0IjoxODAwMDAwMDAwLCJsYW5lX2NvdW50IjowLCJsYW5lX2luZGV4IjowLCJvcCI6InJlbGF5X3B1dCIsInByb3ZpZGVyX2lkIjoiZnMtanAtY29udHJhY3QiLCJzaXplX2J5dGVzIjowLCJ1cGxvYWRfaWQiOiJyMl8wMDExMjIzMzQ0NTU2Njc3ODg5OSIsInZlciI6InVwbG9hZC12MSJ9.EnWmZzCPNx09wJY0p0Eg-u1RlEdZf_ysO6tYQ09Jfko",
+    "relay_get": "eyJjaHVua19zaXplIjowLCJjb250ZW50X2hhc2giOiJzaGEyNTY6YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImV4cCI6MTgwMDAwNzIwMCwiaWF0IjoxODAwMDAwMDAwLCJsYW5lX2NvdW50IjowLCJsYW5lX2luZGV4IjowLCJvcCI6InJlbGF5X2dldCIsInByb3ZpZGVyX2lkIjoiZnMtanAtY29udHJhY3QiLCJzaXplX2J5dGVzIjowLCJ1cGxvYWRfaWQiOiJyMl8wMDExMjIzMzQ0NTU2Njc3ODg5OSIsInZlciI6InVwbG9hZC12MSJ9.s55T6j_epchPUb5ZQjS4vzBiMPoV_qRAr3ZJjF6pi0o",
+    "relay_ack": "eyJjaHVua19zaXplIjowLCJjb250ZW50X2hhc2giOiJzaGEyNTY6YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImV4cCI6MTgwMDAwNzIwMCwiaWF0IjoxODAwMDAwMDAwLCJsYW5lX2NvdW50IjowLCJsYW5lX2luZGV4IjowLCJvcCI6InJlbGF5X2FjayIsInByb3ZpZGVyX2lkIjoiZnMtanAtY29udHJhY3QiLCJzaXplX2J5dGVzIjowLCJ1cGxvYWRfaWQiOiJyMl8wMDExMjIzMzQ0NTU2Njc3ODg5OSIsInZlciI6InVwbG9hZC12MSJ9.eDUeZtie7VxxXyaab6RCc59ztVnEVLh8KRxnGeqVkEc"
+  },
+  "init_response": {
+    "transfer_id": "r2_00112233445566778899",
+    "mode": "relay_v2",
+    "file_name": "clip.bin",
+    "size_bytes": 5242887,
+    "content_hash": "sha256:abababababababababababababababababababababababababababababababab",
+    "blake3_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "chunk_size": 2097152,
+    "total_chunks": 3,
+    "target_node_id": "fs-cn-synology-sa6400",
+    "target_folder": "volume3/FogMaly/影视",
+    "is_micro_bundle": false,
+    "dynamic_routing": false,
+    "status": "claimed",
+    "expires_at": "2027-01-01T00:30:00Z",
+    "relay_chunk_ttl_seconds": 3600,
+    "tail_mirrored_chunks": 1,
+    "providers": [
+      {
+        "provider_id": "fs-jp-contract",
+        "put_url_template": "https://fs-jp-contract.example:18444/agent/v2/relay/r2_00112233445566778899/chunks/{chunk_index}",
+        "parallelism_cap": 4,
+        "relay_put_token": "eyJjaHVua19zaXplIjowLCJjb250ZW50X2hhc2giOiJzaGEyNTY6YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImV4cCI6MTgwMDAwNzIwMCwiaWF0IjoxODAwMDAwMDAwLCJsYW5lX2NvdW50IjowLCJsYW5lX2luZGV4IjowLCJvcCI6InJlbGF5X3B1dCIsInByb3ZpZGVyX2lkIjoiZnMtanAtY29udHJhY3QiLCJzaXplX2J5dGVzIjowLCJ1cGxvYWRfaWQiOiJyMl8wMDExMjIzMzQ0NTU2Njc3ODg5OSIsInZlciI6InVwbG9hZC12MSJ9.EnWmZzCPNx09wJY0p0Eg-u1RlEdZf_ysO6tYQ09Jfko",
+        "expires_at": "2027-01-01T00:00:00Z"
+      },
+      {
+        "provider_id": "fs-sg-contract",
+        "put_url_template": "https://fs-sg-contract.example:18444/agent/v2/relay/r2_00112233445566778899/chunks/{chunk_index}",
+        "parallelism_cap": 4,
+        "relay_put_token": "eyJjaHVua19zaXplIjowLCJjb250ZW50X2hhc2giOiJzaGEyNTY6YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImV4cCI6MTgwMDAwNzIwMCwiaWF0IjoxODAwMDAwMDAwLCJsYW5lX2NvdW50IjowLCJsYW5lX2luZGV4IjowLCJvcCI6InJlbGF5X3B1dCIsInByb3ZpZGVyX2lkIjoiZnMtanAtY29udHJhY3QiLCJzaXplX2J5dGVzIjowLCJ1cGxvYWRfaWQiOiJyMl8wMDExMjIzMzQ0NTU2Njc3ODg5OSIsInZlciI6InVwbG9hZC12MSJ9.EnWmZzCPNx09wJY0p0Eg-u1RlEdZf_ysO6tYQ09Jfko",
+        "expires_at": "2027-01-01T00:00:00Z"
+      }
+    ],
+    "chunk_routes": [
+      {
+        "chunk_index": 0,
+        "offset": 0,
+        "length": 2097152,
+        "provider_ids": [
+          "fs-jp-contract"
+        ],
+        "tail_mirrored": false
+      },
+      {
+        "chunk_index": 1,
+        "offset": 2097152,
+        "length": 2097152,
+        "provider_ids": [
+          "fs-sg-contract"
+        ],
+        "tail_mirrored": false
+      },
+      {
+        "chunk_index": 2,
+        "offset": 4194304,
+        "length": 1048583,
+        "provider_ids": [
+          "fs-jp-contract",
+          "fs-sg-contract"
+        ],
+        "tail_mirrored": true
+      }
+    ]
+  },
+  "pending_sessions": [
+    {
+      "transfer_id": "r2_00112233445566778899",
+      "file_name": "clip.bin",
+      "size_bytes": 5242887,
+      "content_hash": "sha256:abababababababababababababababababababababababababababababababab",
+      "blake3_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "chunk_size": 2097152,
+      "total_chunks": 3,
+      "target_node_id": "fs-cn-synology-sa6400",
+      "target_folder": "volume3/FogMaly/影视",
+      "is_micro_bundle": false,
+      "dynamic_routing": false,
+      "status": "claimed",
+      "claimed_by": "nas-rs:1",
+      "fetch_id": null,
+      "providers": [
+        {
+          "provider_id": "fs-jp-contract",
+          "get_url_template": "https://fs-jp-contract.example:18444/agent/v2/relay/r2_00112233445566778899/chunks/{chunk_index}",
+          "delete_url_template": "https://fs-jp-contract.example:18444/agent/v2/relay/r2_00112233445566778899/chunks/{chunk_index}",
+          "parallelism_cap": 4,
+          "relay_get_token": "eyJjaHVua19zaXplIjowLCJjb250ZW50X2hhc2giOiJzaGEyNTY6YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImV4cCI6MTgwMDAwNzIwMCwiaWF0IjoxODAwMDAwMDAwLCJsYW5lX2NvdW50IjowLCJsYW5lX2luZGV4IjowLCJvcCI6InJlbGF5X2dldCIsInByb3ZpZGVyX2lkIjoiZnMtanAtY29udHJhY3QiLCJzaXplX2J5dGVzIjowLCJ1cGxvYWRfaWQiOiJyMl8wMDExMjIzMzQ0NTU2Njc3ODg5OSIsInZlciI6InVwbG9hZC12MSJ9.s55T6j_epchPUb5ZQjS4vzBiMPoV_qRAr3ZJjF6pi0o",
+          "relay_ack_token": "eyJjaHVua19zaXplIjowLCJjb250ZW50X2hhc2giOiJzaGEyNTY6YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImV4cCI6MTgwMDAwNzIwMCwiaWF0IjoxODAwMDAwMDAwLCJsYW5lX2NvdW50IjowLCJsYW5lX2luZGV4IjowLCJvcCI6InJlbGF5X2FjayIsInByb3ZpZGVyX2lkIjoiZnMtanAtY29udHJhY3QiLCJzaXplX2J5dGVzIjowLCJ1cGxvYWRfaWQiOiJyMl8wMDExMjIzMzQ0NTU2Njc3ODg5OSIsInZlciI6InVwbG9hZC12MSJ9.eDUeZtie7VxxXyaab6RCc59ztVnEVLh8KRxnGeqVkEc",
+          "expires_at": "2027-01-01T00:00:00Z"
+        },
+        {
+          "provider_id": "fs-sg-contract",
+          "get_url_template": "https://fs-sg-contract.example:18444/agent/v2/relay/r2_00112233445566778899/chunks/{chunk_index}",
+          "delete_url_template": "https://fs-sg-contract.example:18444/agent/v2/relay/r2_00112233445566778899/chunks/{chunk_index}",
+          "parallelism_cap": 4,
+          "relay_get_token": "eyJjaHVua19zaXplIjowLCJjb250ZW50X2hhc2giOiJzaGEyNTY6YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImV4cCI6MTgwMDAwNzIwMCwiaWF0IjoxODAwMDAwMDAwLCJsYW5lX2NvdW50IjowLCJsYW5lX2luZGV4IjowLCJvcCI6InJlbGF5X2dldCIsInByb3ZpZGVyX2lkIjoiZnMtanAtY29udHJhY3QiLCJzaXplX2J5dGVzIjowLCJ1cGxvYWRfaWQiOiJyMl8wMDExMjIzMzQ0NTU2Njc3ODg5OSIsInZlciI6InVwbG9hZC12MSJ9.s55T6j_epchPUb5ZQjS4vzBiMPoV_qRAr3ZJjF6pi0o",
+          "relay_ack_token": "eyJjaHVua19zaXplIjowLCJjb250ZW50X2hhc2giOiJzaGEyNTY6YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImV4cCI6MTgwMDAwNzIwMCwiaWF0IjoxODAwMDAwMDAwLCJsYW5lX2NvdW50IjowLCJsYW5lX2luZGV4IjowLCJvcCI6InJlbGF5X2FjayIsInByb3ZpZGVyX2lkIjoiZnMtanAtY29udHJhY3QiLCJzaXplX2J5dGVzIjowLCJ1cGxvYWRfaWQiOiJyMl8wMDExMjIzMzQ0NTU2Njc3ODg5OSIsInZlciI6InVwbG9hZC12MSJ9.eDUeZtie7VxxXyaab6RCc59ztVnEVLh8KRxnGeqVkEc",
+          "expires_at": "2027-01-01T00:00:00Z"
+        }
+      ],
+      "chunk_routes": [
+        {
+          "chunk_index": 0,
+          "offset": 0,
+          "length": 2097152,
+          "provider_ids": [
+            "fs-jp-contract"
+          ],
+          "tail_mirrored": false
+        },
+        {
+          "chunk_index": 1,
+          "offset": 2097152,
+          "length": 2097152,
+          "provider_ids": [
+            "fs-sg-contract"
+          ],
+          "tail_mirrored": false
+        },
+        {
+          "chunk_index": 2,
+          "offset": 4194304,
+          "length": 1048583,
+          "provider_ids": [
+            "fs-jp-contract",
+            "fs-sg-contract"
+          ],
+          "tail_mirrored": true
+        }
+      ]
+    }
+  ]
+}

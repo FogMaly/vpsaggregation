@@ -8,11 +8,17 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import AdminPrincipal
 from app.core.db import get_db
+from app.core.rbac import (
+    PERMISSION_NETWORK_READ,
+    PERMISSION_NETWORK_WRITE,
+    require_permissions,
+)
 from app.models.ingress import IngressCreate, IngressResponse
+from app.repositories.event_repo import EventRepository
 from app.repositories.ingress_repo import IngressRepository
 from app.repositories.node_repo import NodeRepository
-from app.repositories.event_repo import EventRepository
 from app.services.ingress_service import IngressService
 
 router = APIRouter(prefix="/ingress", tags=["ingress"])
@@ -20,15 +26,13 @@ router = APIRouter(prefix="/ingress", tags=["ingress"])
 
 def get_ingress_service(db: AsyncSession = Depends(get_db)) -> IngressService:
     """Dependency for ingress service."""
-    ingress_repo = IngressRepository(db)
-    node_repo = NodeRepository(db)
-    event_repo = EventRepository(db)
-    return IngressService(ingress_repo, node_repo, event_repo)
+    return IngressService(IngressRepository(db), NodeRepository(db), EventRepository(db))
 
 
 @router.post("/", response_model=IngressResponse, status_code=status.HTTP_201_CREATED)
 async def create_ingress(
     ingress_data: IngressCreate,
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_WRITE)),
     service: IngressService = Depends(get_ingress_service),
 ):
     """Create a new ingress configuration."""
@@ -41,6 +45,7 @@ async def create_ingress(
 @router.post("/{ingress_id}/publish", response_model=IngressResponse)
 async def publish_ingress(
     ingress_id: str,
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_WRITE)),
     service: IngressService = Depends(get_ingress_service),
 ):
     """Publish an ingress configuration."""
@@ -53,6 +58,7 @@ async def publish_ingress(
 @router.get("/active/{path}", response_model=Optional[IngressResponse])
 async def get_active_ingress(
     path: str,
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_READ)),
     service: IngressService = Depends(get_ingress_service),
 ):
     """Get active ingress for a path."""
@@ -61,6 +67,7 @@ async def get_active_ingress(
 
 @router.get("/published", response_model=List[IngressResponse])
 async def list_published_ingresses(
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_READ)),
     service: IngressService = Depends(get_ingress_service),
 ):
     """List all published ingresses."""
@@ -71,6 +78,7 @@ async def list_published_ingresses(
 async def rotate_ingress(
     path: str,
     new_target_node_id: str = Query(..., alias="target_node_id"),
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_WRITE)),
     service: IngressService = Depends(get_ingress_service),
 ):
     """Rotate ingress to a new target node."""
@@ -85,6 +93,7 @@ async def rotate_ingress(
 
 @router.post("/cleanup", response_model=dict)
 async def cleanup_expired_ingresses(
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_WRITE)),
     service: IngressService = Depends(get_ingress_service),
 ):
     """Clean up expired ingresses."""

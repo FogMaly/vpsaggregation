@@ -1,0 +1,34 @@
+services:
+  headscale:
+    # Pin and review an image version before deployment. No default is supplied
+    # so this example cannot silently move to a different Headscale release.
+    image: "${HEADSCALE_IMAGE:?Set HEADSCALE_IMAGE to a reviewed Headscale image tag}"
+    command: serve
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      # Keep the management service local; publish it through a TLS reverse
+      # proxy only when remote Tailscale clients must reach it.
+      - "127.0.0.1:${HEADSCALE_PORT:-8080}:8080"
+      # Embedded DERP uses the existing HTTPS reverse proxy for relay traffic;
+      # expose only its STUN helper directly over UDP.
+      - "${HEADSCALE_STUN_PORT:-3478}:3478/udp"
+    volumes:
+      - "${HEADSCALE_CONFIG_FILE:-./config.yaml}:/etc/headscale/config.yaml:ro"
+      - "./acl.hujson:/etc/headscale/acl.hujson:ro"
+      - headscale-data:/var/lib/headscale
+    tmpfs:
+      - /var/run/headscale:mode=0770
+    healthcheck:
+      test: ["CMD", "headscale", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+volumes:
+  headscale-data:

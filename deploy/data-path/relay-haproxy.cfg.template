@@ -1,0 +1,44 @@
+# One rendered copy is deployed per Relay. HAProxy passes the TLS stream
+# through unchanged; it never receives the Provider certificate private key.
+global
+    log stdout format raw local0
+    maxconn 1024
+    # The master binds 443, then workers drop privileges to the dedicated
+    # package account. Do not run data-plane workers as root.
+    user haproxy
+    group haproxy
+    # Read-only local Runtime API used for aggregate table occupancy and
+    # process statistics. At level=user HAProxy deliberately does not dump
+    # per-source table contents. Provision /run/haproxy as a non-world-writable
+    # runtime directory and query the socket only as root/the HAProxy group.
+    stats socket /run/haproxy/vpsaggregation-data.sock user haproxy group haproxy mode 660 level user
+    stats timeout 5s
+
+defaults
+    log global
+    mode tcp
+    option tcplog
+    option dontlognull
+    timeout connect 5s
+    timeout client 75s
+    timeout server 75s
+
+frontend provider_data_tls
+    bind __RELAY_PUBLIC_DATA_IP__:443
+    maxconn 512
+    # SNI is public knowledge and is not an authorization boundary. Bound
+    # current and newly-created connections per source before TLS inspection
+    # so a valid-SNI slow-connection flood cannot consume every tunnel slot.
+    # Revisit these values using observed legitimate NAT fan-in before rollout.
+    stick-table type ip size 100k expire 10m store conn_cur,conn_rate(10s)
+    tcp-request connection track-sc0 src
+    tcp-request connection reject if { sc0_conn_cur gt 32 }
+    tcp-request connection reject if { sc0_conn_rate gt 120 }
+    tcp-request inspect-delay 5s
+    tcp-request content accept if { req.ssl_hello_type 1 } { req.ssl_sni -i __DATA_HOSTNAME__ }
+    tcp-request content reject
+    default_backend provider_reverse_forward
+
+backend provider_reverse_forward
+    option tcp-check
+    server provider-tunnel 127.0.0.1:__REMOTE_FORWARD_PORT__ check inter 3s fall 3 rise 2

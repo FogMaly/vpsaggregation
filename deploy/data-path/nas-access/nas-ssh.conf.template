@@ -1,0 +1,15 @@
+Host fognas-sa6400-reverse
+    HostName __RELAY_IP__
+    User fog-r-sa6400
+    IdentityFile /usr/local/etc/fognas-nas-access/id_ed25519
+    UserKnownHostsFile /usr/local/etc/fognas-nas-access/known_hosts
+    GlobalKnownHostsFile /dev/null
+    IdentitiesOnly yes
+    BatchMode yes
+    StrictHostKeyChecking yes
+    UpdateHostKeys no
+    ExitOnForwardFailure yes
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+    RemoteForward 127.0.0.1:34182 127.0.0.1:5000
+    RemoteForward 127.0.0.1:34183 127.0.0.1:42

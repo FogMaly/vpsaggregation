@@ -1,0 +1,4 @@
+interface:
+  display_name: "VPSAggregation Ops"
+  short_description: "Inspect the network and submit approval-bound intents"
+  default_prompt: "Use $vpsaggregation-ops to inspect network state and propose a bounded, approval-required remediation."

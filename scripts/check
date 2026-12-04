@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONTROL_DIR="$ROOT_DIR/control-plane"
+FRONTEND_DIR="$ROOT_DIR/frontend"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/check [all|backend|database|agent|frontend|browser|browser-live|migrations]
+
+Runs repository checks without loading deployment .env files. PostgreSQL-only
+tests are skipped unless VPSAGG_TEST_DATABASE_URL names a disposable database
+whose name contains "test".
+Set VPSAGG_REQUIRE_DATABASE_TESTS=1 to fail instead of skipping database tests.
+The browser gate builds the frontend and runs fixture-backed UI contracts.
+EOF
+}
+
+run_backend() {
+  if [[ "${VPSAGG_REQUIRE_DATABASE_TESTS:-0}" == 1 && -z "${VPSAGG_TEST_DATABASE_URL:-}" ]]; then
+    printf 'VPSAGG_TEST_DATABASE_URL is required by the database test gate\n' >&2
+    return 1
+  fi
+  if [[ "${VPSAGG_REQUIRE_DATABASE_TESTS:-0}" == 1 ]]; then
+    if ! (
+      cd "$CONTROL_DIR"
+      VPSAGG_DISABLE_ENV_FILES=1 \
+      CP_ENVIRONMENT=test \
+      CP_API_SECRET_KEY=vpsagg-test-secret-key-for-local-suite-32-bytes \
+      .venv/bin/python -m pytest --collect-only -q -m database | grep -q '::'
+    ); then
+      printf 'database test gate collected no @pytest.mark.database tests\n' >&2
+      return 1
+    fi
+  fi
+  (
+    cd "$CONTROL_DIR"
+    VPSAGG_DISABLE_ENV_FILES=1 \
+    CP_ENVIRONMENT=test \
+    CP_API_SECRET_KEY=vpsagg-test-secret-key-for-local-suite-32-bytes \
+      .venv/bin/python -m pytest -W error::pydantic.warnings.PydanticDeprecatedSince20 "$@"
+  )
+}
+
+run_database() {
+  VPSAGG_REQUIRE_DATABASE_TESTS=1 run_backend -m database
+}
+
+run_agent() {
+  (
+    cd "$ROOT_DIR"
+    python3 -m unittest discover -s agent/tests -p 'test_*.py'
+    python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+  )
+}
+
+run_frontend() {
+  (cd "$FRONTEND_DIR" && npm run build)
+}
+
+run_browser() {
+  (cd "$FRONTEND_DIR" && npm run ui:test)
+}
+
+run_browser_live() {
+  run_frontend
+  "$CONTROL_DIR/.venv/bin/python" "$CONTROL_DIR/tests/integration/browser_e2e/run.py"
+}
+
+run_migrations() {
+  local heads
+  heads="$(cd "$CONTROL_DIR" && .venv/bin/alembic heads | sed '/^[[:space:]]*$/d')"
+  if [[ "$(printf '%s\n' "$heads" | wc -l)" -ne 1 ]]; then
+    printf 'expected exactly one Alembic head, found:\n%s\n' "$heads" >&2
+    return 1
+  fi
+  printf 'Alembic head: %s\n' "$heads"
+}
+
+case "${1:-all}" in
+  all)
+    run_migrations
+    run_backend
+    run_agent
+    run_frontend
+    ;;
+  backend) run_backend ;;
+  database) run_database ;;
+  agent) run_agent ;;
+  frontend) run_frontend ;;
+  browser) run_browser ;;
+  browser-live) run_browser_live ;;
+  migrations) run_migrations ;;
+  -h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

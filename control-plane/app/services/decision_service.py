@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, Set
 
 from app.core.config import settings
 from app.core.enums import DecisionType, Direction, TrafficClass, NodeStatus, EventType, EventSeverity
+from app.core.node_egress_policy import node_egress_rejection, node_roles
 from app.models.decision import DecisionORM, DecisionCreate, DecisionResponse
 from app.models.node import NodeORM
 from app.repositories.decision_repo import DecisionRepository
@@ -36,6 +37,7 @@ class DecisionService:
         target_region: Optional[str] = None,
         target_tags: Optional[List[str]] = None,
         service_name: Optional[str] = None,
+        exclude_node_ids: Optional[Set[str]] = None,
     ) -> Optional[Tuple[str, float, str]]:
         """Select the best node for traffic routing.
         Returns (node_id, score, reason).
@@ -51,14 +53,45 @@ class DecisionService:
             )
             return None
 
+        excluded = exclude_node_ids or set()
+        heartbeat_cutoff = datetime.utcnow() - timedelta(seconds=settings.heartbeat.timeout_seconds)
+        filtered_nodes = [
+            node for node in eligible_nodes
+            if node.node_id not in excluded and self._can_route(node, direction, heartbeat_cutoff)
+        ]
+        if target_region:
+            normalized_region = target_region.strip().upper()
+            filtered_nodes = [node for node in filtered_nodes if (node.region or "").upper() == normalized_region]
+        if target_tags:
+            wanted_tags = {tag.strip().lower() for tag in target_tags if tag and tag.strip()}
+            if wanted_tags:
+                filtered_nodes = [node for node in filtered_nodes if wanted_tags.issubset(self._node_tags(node))]
+
+        if not filtered_nodes:
+            await self._log_event(
+                EventType.SELECTOR_NO_CANDIDATE,
+                EventSeverity.WARNING,
+                "decision_service",
+                f"No eligible nodes after filters direction={direction.value} region={target_region or '-'} tags={target_tags or []}",
+            )
+            return None
+
         scored = []
-        for node in eligible_nodes:
+        for node in filtered_nodes:
             score = self._calculate_score(node, direction, traffic_class, target_region, target_tags)
             scored.append((node, score))
 
         scored.sort(key=lambda x: x[1], reverse=True)
         best_node, best_score = scored[0]
-        reason = f"Selected by scoring algorithm with score={best_score:.2f}"
+        filters = []
+        if target_region:
+            filters.append(f"region={target_region.strip().upper()}")
+        if target_tags:
+            filters.append(f"tags={','.join(target_tags)}")
+        if excluded:
+            filters.append(f"excluded={len(excluded)}")
+        reason_suffix = f" ({'; '.join(filters)})" if filters else ""
+        reason = f"Selected by scoring algorithm with score={best_score:.2f}{reason_suffix}"
 
         return (best_node.node_id, best_score, reason)
 
@@ -70,17 +103,28 @@ class DecisionService:
         target_region: Optional[str] = None,
         target_tags: Optional[List[str]] = None,
         service_name: Optional[str] = None,
+        exclude_node_ids: Optional[Set[str]] = None,
+        force_new: bool = False,
     ) -> DecisionResponse:
         """Make a routing decision and persist it."""
         # Check for existing recent decision
-        if ingress_path:
+        if ingress_path and not force_new:
             recent = await self.decision_repo.get_latest_for_path(ingress_path)
-            if recent and (datetime.utcnow() - recent.created_at).seconds < settings.selector.min_switch_interval_seconds:
-                # Return existing decision if within min interval
-                return self._to_response(recent)
+            if recent and (datetime.utcnow() - recent.created_at).total_seconds() < settings.selector.min_switch_interval_seconds:
+                selected = await self.node_repo.get_by_node_id(recent.selected_node_id)
+                heartbeat_cutoff = datetime.utcnow() - timedelta(seconds=settings.heartbeat.timeout_seconds)
+                if selected and self._can_route(selected, direction, heartbeat_cutoff):
+                    return self._to_response(recent)
 
         # Select best node
-        result = await self.select_best_node(direction, traffic_class, target_region, target_tags, service_name)
+        result = await self.select_best_node(
+            direction,
+            traffic_class,
+            target_region,
+            target_tags,
+            service_name,
+            exclude_node_ids=exclude_node_ids,
+        )
 
         if not result:
             raise RuntimeError("No eligible nodes available for routing")
@@ -124,6 +168,14 @@ class DecisionService:
             return self._to_response(decision)
         return None
 
+    @staticmethod
+    def _can_route(node: NodeORM, direction: Direction, heartbeat_cutoff: datetime) -> bool:
+        if direction == Direction.EGRESS and node_egress_rejection(node):
+            return False
+        if node_roles(node) & {"data", "nas"}:
+            return bool(node.last_heartbeat_at and node.last_heartbeat_at > heartbeat_cutoff)
+        return True
+
     async def failover(self, failed_node_id: str, ingress_path: Optional[str] = None) -> Optional[DecisionResponse]:
         """Handle failover when a node fails."""
         # Mark failed node as down
@@ -136,10 +188,12 @@ class DecisionService:
             f"Node {failed_node_id} marked down for failover",
         )
 
-        # Make new decision excluding failed node
+        # Make a fresh decision immediately and exclude the failed node.
         return await self.make_decision(
             direction=Direction.EGRESS,
             ingress_path=ingress_path,
+            exclude_node_ids={failed_node_id},
+            force_new=True,
         )
 
     def _calculate_score(
@@ -154,7 +208,10 @@ class DecisionService:
         score = 0.0
 
         # Health score (0-100 normalized to 0-1)
-        health_score = 1.0
+        status = node.status.value if isinstance(node.status, NodeStatus) else str(node.status)
+        health_score = 0.6 if status == NodeStatus.ENABLED.value else 1.0
+        if status == NodeStatus.DEGRADED.value:
+            health_score = 0.7
         if node.cpu_usage_pct and node.cpu_usage_pct > settings.heartbeat.degraded_threshold_cpu:
             health_score *= 0.7
         if node.memory_usage_pct and node.memory_usage_pct > settings.heartbeat.degraded_threshold_mem:
@@ -186,6 +243,23 @@ class DecisionService:
         score += settings.selector.weight_manual_priority * priority_score
 
         return score
+
+
+    def _node_tags(self, node: NodeORM) -> set[str]:
+        raw_tags = node.tags or ""
+        normalized: set[str] = set()
+        for part in raw_tags.replace(",", ";").split(";"):
+            value = part.strip().lower()
+            if not value:
+                continue
+            normalized.add(value)
+            if "=" in value:
+                key, raw_value = value.split("=", 1)
+                normalized.add(key.strip())
+                for tag in raw_value.replace(",", "|").split("|"):
+                    if tag.strip():
+                        normalized.add(tag.strip())
+        return normalized
 
     async def _log_event(self, event_type: EventType, severity: EventSeverity, source: str, message: str):
         """Log an event."""

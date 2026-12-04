@@ -1,0 +1,57 @@
+# Disposable Headscale control plane for the local WireGuard data-path test.
+# It is reachable only on a Docker-internal bridge and carries no production
+# credential, DNS name, certificate, database, or node identity.
+server_url: http://headscale:8080
+listen_addr: 0.0.0.0:8080
+metrics_listen_addr: 127.0.0.1:9090
+grpc_listen_addr: 127.0.0.1:50443
+grpc_allow_insecure: false
+
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+
+prefixes:
+  v4: 100.96.0.0/16
+  v6: fd7a:115c:a1e0:96::/64
+  allocation: sequential
+
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+    write_ahead_log: true
+
+policy:
+  mode: file
+  path: /etc/headscale/acl.hujson
+
+dns:
+  magic_dns: false
+  base_domain: isolated.test
+  override_local_dns: false
+  nameservers:
+    global: []
+    split: {}
+
+derp:
+  server:
+    enabled: false
+  urls: []
+  # Headscale requires a non-empty map even when this direct-path harness does
+  # not exercise DERP.  The TEST-NET address is deliberately unreachable and
+  # can never route outside the Docker-internal bridge.
+  paths:
+    - /etc/headscale/isolated-derp.yaml
+  auto_update_enabled: false
+  update_frequency: 24h
+
+node:
+  expiry: 1h
+  ephemeral:
+    inactivity_timeout: 5m
+
+disable_check_updates: true
+
+log:
+  level: info
+  format: text

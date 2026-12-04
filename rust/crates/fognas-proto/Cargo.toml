@@ -1,0 +1,17 @@
+[package]
+name = "fognas-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64.workspace = true
+blake3.workspace = true
+hex.workspace = true
+hmac.workspace = true
+lz4_flex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true

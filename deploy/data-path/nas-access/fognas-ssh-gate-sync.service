@@ -1,0 +1,8 @@
+[Unit]
+Description=Apply FogNAS login-gate SSH openings and bans to nftables
+After=nftables.service fognas-nas-login.service
+
+[Service]
+Type=oneshot
+# Add --web-port 5001 only in the direct-HTTPS layout; behind a Tunnel every source is loopback.
+ExecStart=/usr/bin/python3 -B /opt/fognas-nas-login/fognas_ssh_gate_sync.py --ssh-port 42

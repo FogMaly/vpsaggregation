@@ -1,0 +1,20 @@
+[Unit]
+Description=FogNAS Rust Provider Server (Single-Binary rustls + v2 Cut-Through Relay)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fognas-provider
+Group=fognas-provider
+ExecStart=/usr/local/bin/fognas-provider
+EnvironmentFile=/etc/fognas-provider/provider.env
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+MemoryHigh=384M
+MemoryMax=512M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

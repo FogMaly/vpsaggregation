@@ -3,7 +3,7 @@ Ingress repository for ingress configuration operations.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 
 from sqlalchemy import select, update, delete
@@ -63,7 +63,7 @@ class IngressRepository(BaseRepository[IngressORM]):
         ttl_seconds: int,
     ) -> Optional[IngressORM]:
         """Publish an ingress configuration."""
-        expires_at = datetime.utcnow()
+        expires_at = datetime.utcnow() + timedelta(seconds=ttl_seconds)
         return await self.update_by_ingress_id(
             ingress_id,
             {

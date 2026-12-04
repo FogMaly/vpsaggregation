@@ -1,0 +1,6 @@
+# The image is built entirely from the pinned upstream Go module. Do not send
+# operator certificates, mesh keys, rendered maps, or environment files to the
+# Docker builder context.
+**
+!Dockerfile
+

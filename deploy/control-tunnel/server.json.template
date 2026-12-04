@@ -1,0 +1,46 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "headscale-control-in",
+      "listen": "127.0.0.1",
+      "listen_port": 34118,
+      "users": [
+        {
+          "name": "synology-control",
+          "uuid": "__CONTROL_TUNNEL_UUID__"
+        }
+      ],
+      "transport": {
+        "type": "ws",
+        "path": "/_vpsaggregation/control/v1"
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "inbound": "headscale-control-in",
+        "domain": "n.fogmaly.top",
+        "port": 443,
+        "action": "route",
+        "outbound": "direct"
+      },
+      {
+        "inbound": "headscale-control-in",
+        "action": "reject"
+      }
+    ],
+    "final": "direct"
+  }
+}

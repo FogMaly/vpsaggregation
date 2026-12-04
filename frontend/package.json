@@ -6,21 +6,29 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "ui:capture": "node scripts/capture-ui-review.mjs",
+    "ui:test": "npm run build && node scripts/run-ui-tests.mjs",
+    "ui:test-distributions": "node scripts/test-distributions.mjs",
+    "ui:test-domain": "node scripts/test-network-domain-approval.mjs",
+    "ui:test-login": "node scripts/test-login-session.mjs",
+    "ui:test-network-routes": "node scripts/test-network-routes-approval.mjs"
   },
   "dependencies": {
-    "vue": "^3.4.0",
-    "vue-router": "^4.3.0",
+    "@vicons/ionicons5": "^0.12.0",
+    "axios": "^1.18.1",
+    "d3-geo": "^3.1.1",
+    "flag-icons": "^7.5.0",
     "pinia": "^2.1.7",
-    "naive-ui": "^2.38.0",
-    "axios": "^1.7.0",
-    "@vicons/ionicons5": "^0.12.0"
+    "vue": "^3.4.0",
+    "vue-router": "^4.3.0"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^5.0.0",
-    "vite": "^5.4.0",
+    "@vitejs/plugin-vue": "^6.0.7",
+    "autoprefixer": "^10.4.0",
+    "playwright": "^1.61.1",
+    "postcss": "^8.5.19",
     "tailwindcss": "^3.4.0",
-    "postcss": "^8.4.0",
-    "autoprefixer": "^10.4.0"
+    "vite": "^8.1.4"
   }
 }

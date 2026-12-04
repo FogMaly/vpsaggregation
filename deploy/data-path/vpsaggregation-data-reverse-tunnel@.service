@@ -1,0 +1,38 @@
+[Unit]
+Description=VPSAggregation end-to-end TLS data reverse tunnel (%i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=vpsaggregation-data-tunnel
+Group=vpsaggregation-data-tunnel
+ExecStart=/usr/bin/ssh -NT -F /etc/vpsaggregation/data-path/%i.conf vpsagg-data-relay
+Restart=always
+RestartSec=3s
+TimeoutStartSec=30s
+TimeoutStopSec=15s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+# The tunnel process needs its own SSH key but must never be able to read the
+# Provider TLS private key, even after a process-level compromise.
+InaccessiblePaths=/etc/vpsaggregation/data-path/provider-key.pem
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

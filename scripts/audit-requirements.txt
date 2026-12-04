@@ -1,0 +1,5 @@
+# Isolated scanner environment; never install these into the production venv.
+pip-audit==2.10.1
+bandit==1.9.4
+ruff==0.17.2
+shellcheck-py==0.11.0.1

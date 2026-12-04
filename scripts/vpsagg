@@ -1,0 +1,248 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONTROL_DIR="$ROOT_DIR/control-plane"
+FRONTEND_DIR="$ROOT_DIR/frontend"
+RUN_DIR="$ROOT_DIR/.run"
+LOG_DIR="$ROOT_DIR/logs"
+API_PORT="${CP_API_PORT:-34011}"
+VITE_PORT="${VITE_PORT:-34010}"
+API_HOST="${CP_API_HOST:-0.0.0.0}"
+VITE_HOST="${VITE_HOST:-0.0.0.0}"
+API_PID_FILE="$RUN_DIR/api-${API_PORT}.pid"
+VITE_PID_FILE="$RUN_DIR/vite-${VITE_PORT}.pid"
+API_LOG="$LOG_DIR/api-${API_PORT}.log"
+VITE_LOG="$LOG_DIR/vite-${VITE_PORT}.log"
+
+mkdir -p "$RUN_DIR" "$LOG_DIR"
+
+run_detached() {
+  local log_file="$1"
+  shift
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$@" </dev/null >> "$log_file" 2>&1 &
+  else
+    nohup "$@" </dev/null >> "$log_file" 2>&1 &
+  fi
+  echo $!
+}
+
+usage() {
+  cat <<EOF
+Usage: scripts/vpsagg <command>
+
+Commands:
+  setup     Install backend/frontend dependencies if missing
+  migrate   Upgrade the explicit migration database to Alembic head
+  check-schema  Compare the explicit migration database with ORM metadata
+  test      Install test dependencies and run isolated backend tests
+  start     Start API and Vite dev server
+  stop      Stop API and Vite dev server
+  restart   Stop then start both services
+  status    Show service and port status
+  logs      Tail both service logs
+EOF
+}
+
+is_running() {
+  local pid_file="$1"
+  [[ -s "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null
+}
+
+pids_for_port() {
+  local port="$1"
+  ss -ltnp 2>/dev/null \
+    | awk -v port=":$port" '$4 ~ port {print $NF}' \
+    | sed -n 's/.*pid=\([0-9]\+\).*/\1/p' \
+    | sort -u
+}
+
+pid_for_port() {
+  pids_for_port "$1" | head -n 1
+}
+
+ensure_backend_env() {
+  if [[ ! -x "$CONTROL_DIR/.venv/bin/python" ]]; then
+    python3 -m venv "$CONTROL_DIR/.venv"
+  fi
+  "$CONTROL_DIR/.venv/bin/python" - <<'PY' >/dev/null 2>&1 || "$CONTROL_DIR/.venv/bin/pip" install -r "$CONTROL_DIR/requirements.txt"
+import alembic, fastapi, sqlalchemy, asyncpg, redis, pydantic_settings, jwt
+PY
+}
+
+require_migration_url() {
+  if [[ -z "${VPSAGG_MIGRATION_DATABASE_URL:-}" ]]; then
+    echo "VPSAGG_MIGRATION_DATABASE_URL is required" >&2
+    return 1
+  fi
+}
+
+migrate_database() {
+  ensure_backend_env
+  require_migration_url
+  (cd "$CONTROL_DIR" && .venv/bin/alembic upgrade head)
+}
+
+check_database_schema() {
+  ensure_backend_env
+  require_migration_url
+  (cd "$CONTROL_DIR" && .venv/bin/python scripts/check_schema.py)
+}
+
+run_backend_tests() {
+  ensure_backend_env
+  "$CONTROL_DIR/.venv/bin/pip" install -r "$CONTROL_DIR/requirements-dev.txt"
+  (
+    cd "$CONTROL_DIR"
+    VPSAGG_DISABLE_ENV_FILES=1 \
+    CP_ENVIRONMENT=test \
+    CP_API_SECRET_KEY=vpsagg-test-secret-key-for-local-suite-32-bytes \
+      .venv/bin/python -m pytest -W error::pydantic.warnings.PydanticDeprecatedSince20 "$@"
+  )
+}
+
+ensure_frontend_env() {
+  if [[ ! -d "$FRONTEND_DIR/node_modules" ]]; then
+    (cd "$FRONTEND_DIR" && npm install)
+  fi
+}
+
+start_api() {
+  if is_running "$API_PID_FILE"; then
+    echo "API already running: $(cat "$API_PID_FILE")"
+    return
+  fi
+  local port_pid
+  port_pid="$(pid_for_port "$API_PORT" || true)"
+  if [[ -n "$port_pid" ]]; then
+    echo "API cannot start: port $API_PORT is occupied by unmanaged pid=$port_pid" >&2
+    return 1
+  fi
+  ensure_backend_env
+  : > "$API_LOG"
+  local pid
+  pid="$(cd "$CONTROL_DIR" && run_detached "$API_LOG" .venv/bin/python main.py)"
+  printf '%s\n' "$pid" > "$API_PID_FILE"
+  echo "API started: $(cat "$API_PID_FILE")"
+}
+
+start_vite() {
+  if is_running "$VITE_PID_FILE"; then
+    echo "Vite already running: $(cat "$VITE_PID_FILE")"
+    return
+  fi
+  local port_pid
+  port_pid="$(pid_for_port "$VITE_PORT" || true)"
+  if [[ -n "$port_pid" ]]; then
+    echo "Vite cannot start: port $VITE_PORT is occupied by unmanaged pid=$port_pid" >&2
+    return 1
+  fi
+  ensure_frontend_env
+  : > "$VITE_LOG"
+  local pid
+  pid="$(cd "$FRONTEND_DIR" && run_detached "$VITE_LOG" npm run dev -- --host "$VITE_HOST" --port "$VITE_PORT")"
+  printf '%s\n' "$pid" > "$VITE_PID_FILE"
+  echo "Vite started: $(cat "$VITE_PID_FILE")"
+}
+
+stop_pid_file() {
+  local name="$1"
+  local pid_file="$2"
+  local port="$3"
+  if [[ ! -s "$pid_file" ]]; then
+    echo "$name not running"
+    return
+  fi
+
+  local pid pgid
+  pid="$(cat "$pid_file")"
+  if ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$pid_file"
+    echo "$name not running (stale pid file removed)"
+    return
+  fi
+
+  pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+  if [[ -n "$pgid" ]]; then
+    kill -- "-$pgid" 2>/dev/null || true
+  else
+    kill "$pid" 2>/dev/null || true
+  fi
+
+  for _ in {1..30}; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$pid_file"
+      if [[ -n "$(pids_for_port "$port")" ]]; then
+        echo "$name stopped; port $port remains occupied by another process"
+      else
+        echo "$name stopped"
+      fi
+      return
+    fi
+    sleep 0.2
+  done
+
+  kill -9 "$pid" 2>/dev/null || true
+  rm -f "$pid_file"
+  echo "$name killed"
+}
+
+status_one() {
+  local name="$1"
+  local pid_file="$2"
+  local port="$3"
+  if is_running "$pid_file"; then
+    echo "$name: running pid=$(cat "$pid_file") port=$port"
+    return
+  fi
+  local port_pid
+  port_pid="$(pid_for_port "$port" || true)"
+  if [[ -n "$port_pid" ]]; then
+    echo "$name: stopped; port=$port occupied by unmanaged pid=$port_pid"
+    return
+  fi
+  echo "$name: stopped port=$port"
+}
+
+case "${1:-}" in
+  setup)
+    ensure_backend_env
+    ensure_frontend_env
+    echo "setup ok"
+    ;;
+  migrate)
+    migrate_database
+    ;;
+  check-schema)
+    check_database_schema
+    ;;
+  test)
+    shift
+    run_backend_tests "$@"
+    ;;
+  start)
+    start_api
+    start_vite
+    ;;
+  stop)
+    stop_pid_file "Vite" "$VITE_PID_FILE" "$VITE_PORT"
+    stop_pid_file "API" "$API_PID_FILE" "$API_PORT"
+    ;;
+  restart)
+    "$0" stop
+    "$0" start
+    ;;
+  status)
+    status_one "API" "$API_PID_FILE" "$API_PORT"
+    status_one "Vite" "$VITE_PID_FILE" "$VITE_PORT"
+    ;;
+  logs)
+    touch "$API_LOG" "$VITE_LOG"
+    tail -f "$API_LOG" "$VITE_LOG"
+    ;;
+  *)
+    usage
+    exit 1
+    ;;
+esac

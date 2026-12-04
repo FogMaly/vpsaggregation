@@ -1,0 +1,5 @@
+# Replace the key and port per Relay. Install this as one physical line in the
+# root-owned AuthorizedKeysFile from sshd-match.conf.template; do not commit the
+# real key. MaxSessions=0 and the account's nologin shell are separate mandatory
+# controls; these key options alone do not prohibit a non-PTY exec request.
+restrict,port-forwarding,permitlisten="127.0.0.1:__REMOTE_FORWARD_PORT__" ssh-ed25519 __PROVIDER_TO_RELAY_PUBLIC_KEY__ vpsaggregation-provider-__RELAY_NAME__

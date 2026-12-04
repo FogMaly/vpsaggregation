@@ -1,0 +1,8 @@
+# Per-host auth material and rendered environment are never repository data.
+nodes/*.env
+*.key
+*.pem
+secrets/
+state/
+authkey
+

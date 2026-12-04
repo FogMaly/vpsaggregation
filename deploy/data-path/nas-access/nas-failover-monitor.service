@@ -1,0 +1,20 @@
+[Unit]
+Description=FogNAS zero-cost Cloudflare Tunnel CNAME failover monitor
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+RuntimeDirectory=fognas-nas-failover
+LoadCredential=cf-dns-token:/etc/fognas-nas-access/cloudflare-dns.token
+EnvironmentFile=/etc/fognas-nas-access/failover.env
+ExecStart=/usr/bin/python3 /usr/local/lib/fognas-nas-access/nas_failover_monitor.py
+Restart=always
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

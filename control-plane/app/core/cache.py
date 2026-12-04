@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import redis.asyncio as redis
 from redis.asyncio import Redis
@@ -27,19 +28,46 @@ class CacheClient:
     @classmethod
     async def _create_client(cls) -> Redis:
         """Create Redis connection pool."""
+        connection_options: dict[str, Any] = {}
+        if urlsplit(settings.redis.url.strip()).scheme.lower() == "rediss":
+            # redis-py defaults to certificate verification but not hostname
+            # verification.  Make both requirements explicit.  Non-local
+            # startup validation rejects URL query options that could override
+            # either value.
+            connection_options.update(
+                ssl_cert_reqs="required",
+                ssl_check_hostname=True,
+            )
         return redis.from_url(
             settings.redis.url,
             password=settings.redis.password,
             decode_responses=True,
             max_connections=20,
+            **connection_options,
         )
 
     @classmethod
     async def close(cls) -> None:
         """Close Redis connection."""
         if cls._instance:
-            await cls._instance.close()
+            close = getattr(cls._instance, "aclose", None) or cls._instance.close
+            await close()
             cls._instance = None
+
+    @classmethod
+    def is_configured(cls, *, explicit_only: bool = False) -> bool:
+        """Return whether Redis has a usable URL, optionally requiring explicit config."""
+        if not settings.redis.url.strip():
+            return False
+        if not explicit_only:
+            return True
+        return "url" in settings.redis.model_fields_set
+
+    @classmethod
+    async def ping(cls) -> bool:
+        """Verify that Redis accepts commands."""
+        client = await cls.get_client()
+        return bool(await client.ping())
 
     @classmethod
     async def get(cls, key: str) -> Optional[str]:

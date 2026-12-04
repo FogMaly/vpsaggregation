@@ -1,0 +1,29 @@
+{
+  "name": "fognas-desktop",
+  "version": "0.1.0",
+  "description": "FogNAS Desktop Receiver (Windows & macOS) — Standalone Background Daemon + Multi-Node Accelerated Consumer Studio.",
+  "type": "module",
+  "main": "dist/desktop/electron-main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "app": "electron .",
+    "build": "tsx src/desktop/build-desktop.ts",
+    "package:win": "tsx src/desktop/package-win.ts",
+    "package:mac": "tsx src/desktop/package-mac.ts",
+    "daemon": "tsx src/daemon/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "preact": "^11.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "electron": "^45.4.1",
+    "esbuild": "^0.25.0",
+    "resedit": "^1.7.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
+  }
+}

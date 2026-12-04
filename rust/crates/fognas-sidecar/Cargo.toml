@@ -1,0 +1,33 @@
+[package]
+name = "fognas-sidecar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+bytes.workspace = true
+clap.workspace = true
+fognas-consumer = { path = "../fognas-consumer" }
+fognas-proto.workspace = true
+fognas-scheduler.workspace = true
+fognas-storage.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+percent-encoding.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+fognas-provider = { path = "../fognas-provider" }
+tempfile.workspace = true

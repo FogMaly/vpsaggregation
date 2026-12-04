@@ -1,0 +1,53 @@
+# Host-network Nginx origin. SafeLine forwards nas.fogidc.com to this listener.
+map $http_upgrade $fognas_nas_connection {
+    default upgrade;
+    '' close;
+}
+
+server {
+    listen 127.0.0.1:34179;
+    # Add when the relay firewall drops this port on non-loopback interfaces.
+    # listen 172.17.0.1:34179;
+    server_name nas.fogidc.com;
+    if ($http_host != "nas.fogidc.com") { return 421; }
+    if ($http_cf_visitor = '{"scheme":"http"}') { return 303 https://nas.fogidc.com$request_uri; }
+
+    access_log off;
+    # SafeLine appends the address it saw to X-Forwarded-For. Trust only loopback
+    # (cloudflared, local probes) and the Docker bridges; the last untrusted hop is
+    # the client in both the Tunnel and the direct-HTTPS layouts.
+    # Host-network SafeLine reaching 172.17.0.1 arrives from the host's own address: add one
+    # set_real_ip_from per `hostname -I` entry (e.g. the public IP). Only local processes can use those.
+    set_real_ip_from 127.0.0.1;
+    set_real_ip_from 172.16.0.0/12;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "same-origin" always;
+
+    include /etc/nginx/certs/fognas-nas-access/health.conf;
+    include /etc/nginx/certs/fognas-nas-access/login-gateway.conf;
+
+    # The other end of the dedicated SSH connection opens a loopback socket on
+    # DSM. This is HTTP only inside the two loopback endpoints of the SSH tunnel.
+    location / {
+        proxy_pass http://127.0.0.1:34182;
+        proxy_http_version 1.1;
+        proxy_set_header Host nas.fogidc.com;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Forwarded-Host nas.fogidc.com;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $fognas_nas_connection;
+        proxy_redirect http://127.0.0.1:5000/ https://nas.fogidc.com/;
+        proxy_redirect http://nas.fogidc.com/ https://nas.fogidc.com/;
+        proxy_redirect https://nas.fogidc.com:4807/ https://nas.fogidc.com/;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+        client_max_body_size 64m;
+    }
+}

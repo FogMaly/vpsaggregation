@@ -1,0 +1,41 @@
+# Add only once DNS and the dedicated certificate are ready. The high SafeLine
+# listener must also be firewalled from public interfaces.
+limit_req_zone $binary_remote_addr zone=fognas_nas_gateway:10m rate=20r/s;
+
+map $http_upgrade $fognas_nas_public_connection {
+    default upgrade;
+    '' close;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name nas.fogidc.com;
+    if ($host != "nas.fogidc.com") { return 421; }
+
+    ssl_certificate /etc/letsencrypt/live/nas.fogidc.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nas.fogidc.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    access_log off;
+    limit_req_status 429;
+
+    location / {
+        limit_req zone=fognas_nas_gateway burst=60 nodelay;
+        proxy_pass http://127.0.0.1:34180;
+        proxy_http_version 1.1;
+        proxy_set_header Host nas.fogidc.com;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host nas.fogidc.com;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $fognas_nas_public_connection;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 310s;
+        proxy_send_timeout 310s;
+        client_max_body_size 64m;
+    }
+}

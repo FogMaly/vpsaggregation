@@ -6,7 +6,6 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel
 from sqlalchemy import DateTime, Float, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -30,33 +29,3 @@ class RuntimeORM(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
-class RuntimeBase(BaseModel):
-    runtime_id: str
-    name: str
-    source_node_id: str
-    target_node_id: str
-
-
-class RuntimeCreate(RuntimeBase):
-    pass
-
-
-class RuntimeUpdate(BaseModel):
-    name: Optional[str] = None
-    status: Optional[RuntimeStatus] = None
-    current_latency_ms: Optional[float] = None
-    current_bandwidth_mbps: Optional[float] = None
-
-
-class RuntimeResponse(RuntimeBase):
-    id: int
-    status: RuntimeStatus
-    current_latency_ms: Optional[float]
-    current_bandwidth_mbps: Optional[float]
-    created_at: datetime
-    updated_at: datetime
-
-    class Config:
-        from_attributes = True

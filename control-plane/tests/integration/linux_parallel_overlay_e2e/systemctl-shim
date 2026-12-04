@@ -1,0 +1,481 @@
+#!/usr/bin/env bash
+# This bounded lab shim executes the exact units written by INSTALL_SCRIPT.
+# It is deliberately not a systemd emulator: its sole extra behavior is to
+# honor NetworkNamespacePath with `ip netns exec`, because the test container
+# uses sleep as PID 1.  It never manufactures application/control evidence.
+set -euo pipefail
+umask 077
+
+STATE_DIR=/run/vpsagg-systemctl
+UNIT_DIR=/etc/systemd/system
+mkdir -p "$STATE_DIR"
+chmod 0700 "$STATE_DIR"
+
+normalize_unit() {
+  case "$1" in
+    tailscaled) printf 'tailscaled.service\n' ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+key_for() {
+  normalize_unit "$1" | tr -c 'A-Za-z0-9_.-' '_'
+}
+
+value_from_unit() {
+  local unit="$1" name="$2"
+  sed -n "s/^${name}=//p" "$UNIT_DIR/$unit" | tail -n 1
+}
+
+pid_is_live() {
+  local pid="${1:-}" state
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  state="$(ps -o stat= -p "$pid" 2>/dev/null || true)"
+  [[ -n "$state" && "$state" != Z* ]]
+}
+
+unit_pid() {
+  local key
+  key="$(key_for "$1")"
+  [[ -f "$STATE_DIR/$key.pid" ]] && cat "$STATE_DIR/$key.pid"
+}
+
+namespace_from_unit() {
+  local unit="$1" path
+  path="$(value_from_unit "$unit" NetworkNamespacePath)"
+  [[ -n "$path" ]] || return 0
+  case "$path" in
+    /run/netns/[A-Za-z0-9_.-]*) basename "$path" ;;
+    *) return 1 ;;
+  esac
+}
+
+run_unit_command() {
+  local unit="$1" command="$2" namespace="${3:-}"
+  [[ -n "$command" ]] || return 0
+  if [[ -n "$namespace" ]]; then
+    ip netns exec "$namespace" /bin/bash -c "exec $command"
+  else
+    /bin/bash -c "exec $command"
+  fi
+}
+
+start_timer() {
+  local unit="$1" key service interval supervisor
+  key="$(key_for "$unit")"
+  service="$(value_from_unit "$unit" Unit)"
+  interval="$(value_from_unit "$unit" OnUnitActiveSec)"
+  [[ -n "$service" && "$interval" =~ ^[1-9][0-9]*s$ ]]
+  interval="${interval%s}"
+  (
+    trap '' HUP
+    trap 'exit 0' TERM INT
+    while :; do
+      sleep "$interval" &
+      wait $! || exit 0
+      "$0" start "$service" || true
+    done
+  ) >"$STATE_DIR/$key.log" 2>&1 &
+  supervisor=$!
+  printf '%s\n' "$supervisor" >"$STATE_DIR/$key.supervisor"
+  date +%s%6N >"$STATE_DIR/$key.enter"
+  : >"$STATE_DIR/$key.active"
+}
+
+stop_unit() {
+  local unit key pid supervisor command
+  unit="$(normalize_unit "$1")"
+  key="$(key_for "$unit")"
+  pid="$(unit_pid "$unit" || true)"
+  supervisor="$(cat "$STATE_DIR/$key.supervisor" 2>/dev/null || true)"
+  if pid_is_live "$pid"; then
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in $(seq 1 160); do
+      pid_is_live "$pid" || break
+      sleep 0.05
+    done
+    pid_is_live "$pid" && kill -KILL "$pid" 2>/dev/null || true
+  fi
+  if pid_is_live "$supervisor"; then
+    kill -TERM "$supervisor" 2>/dev/null || true
+  fi
+  if [[ "$unit" == vpsaggregation-overlay-netns.service ]]; then
+    command="$(value_from_unit "$unit" ExecStop)"
+    run_unit_command "$unit" "$command"
+  fi
+  if [[ "$unit" == vpsaggregation-overlay-port.socket ]]; then
+    supervisor="$(cat "$STATE_DIR/$key.supervisor" 2>/dev/null || true)"
+    if pid_is_live "$supervisor"; then
+      kill -TERM "$supervisor" 2>/dev/null || true
+      wait "$supervisor" 2>/dev/null || true
+    fi
+  fi
+  rm -f "$STATE_DIR/$key.pid" "$STATE_DIR/$key.supervisor" "$STATE_DIR/$key.active"
+}
+
+stop_port_service() {
+  local key pid
+  key="$(key_for vpsaggregation-overlay-port.service)"
+  pid="$(unit_pid vpsaggregation-overlay-port.service || true)"
+  if pid_is_live "$pid"; then
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  rm -f "$STATE_DIR/$key.pid" "$STATE_DIR/$key.active"
+}
+
+start_udp_reservation() {
+  local unit="$1" key listen address port child
+  key="$(key_for "$unit")"
+  listen="$(value_from_unit "$unit" ListenDatagram)"
+  address="${listen%:*}"
+  port="${listen##*:}"
+  [[ "$address" == "0.0.0.0" && "$port" =~ ^[1-9][0-9]*$ ]]
+  # A real systemd socket unit outlives the installer process.  The lab
+  # installer runs through `docker exec`/`script`, which sends SIGHUP to
+  # descendants when that session closes; detach this reservation sink so the
+  # post-install lifecycle observes the same ownership semantics.
+  setsid python3 - "$address" "$port" <<'PY' >"$STATE_DIR/$key.log" 2>&1 &
+import signal
+import socket
+import sys
+import time
+
+listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+listener.bind((sys.argv[1], int(sys.argv[2])))
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+while True:
+    time.sleep(60)
+PY
+  child=$!
+  for _ in $(seq 1 40); do
+    pid_is_live "$child" || break
+    if ! python3 - "$address" "$port" <<'PY' >/dev/null 2>&1
+import errno
+import socket
+import sys
+
+probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+try:
+    probe.bind((sys.argv[1], int(sys.argv[2])))
+except OSError as error:
+    raise SystemExit(0 if error.errno == errno.EADDRINUSE else 2)
+raise SystemExit(1)
+PY
+    then
+      sleep 0.05
+      continue
+    fi
+    printf '%s\n' "$child" >"$STATE_DIR/$key.supervisor"
+    date +%s%6N >"$STATE_DIR/$key.enter"
+    : >"$STATE_DIR/$key.active"
+    return 0
+  done
+  kill -TERM "$child" 2>/dev/null || true
+  wait "$child" 2>/dev/null || true
+  return 1
+}
+
+start_data_plane() {
+  local unit="$1" key env_file user group uid gid python_path python_bin entry log child namespace
+  key="$(key_for "$unit")"
+  env_file="$(value_from_unit "$unit" EnvironmentFile)"
+  user="$(value_from_unit "$unit" User)"
+  group="$(value_from_unit "$unit" Group)"
+  uid="$(id -u "$user")"
+  gid="$(getent group "$group" | cut -d: -f3)"
+  python_path="$(sed -n 's/^Environment=PYTHONPATH=//p' "$UNIT_DIR/$unit" | tail -n 1)"
+  read -r python_bin entry < <(value_from_unit "$unit" ExecStart)
+  namespace="$(namespace_from_unit "$unit")"
+  [[ -f "$env_file" && -n "$user" && -n "$group" && "$uid" != 0 && -n "$gid" && -n "$python_path" && -x "$python_bin" && -f "$entry" ]]
+  if [[ -n "$namespace" ]]; then
+    ip netns list | awk '{print $1}' | grep -Fxq "$namespace"
+  fi
+  log="$STATE_DIR/$key.log"
+  : >"$log"
+  chmod 0600 "$log"
+  (
+    trap '' HUP
+    set -a
+    # systemd reads EnvironmentFile before applying User=/Group=.
+    # shellcheck disable=SC1090
+    . "$env_file"
+    set +a
+    if [[ -n "$namespace" ]]; then
+      exec ip netns exec "$namespace" setpriv --reuid="$uid" --regid="$gid" --init-groups env \
+        HOME=/var/lib/vpsaggregation-agent/data-plane \
+        SSL_CERT_FILE=/run/secrets/lab-ca.crt \
+        PYTHONPATH="$python_path" \
+        PYTHONDONTWRITEBYTECODE=1 \
+        PYTHONUNBUFFERED=1 \
+        VPSAGG_INVENTORY_INTERVAL_SECONDS=15 \
+        VPSAGG_CONSUMER_INTERVAL_SECONDS=5 \
+        VPSAGG_PROVIDER_TIMEOUT_SECONDS=30 \
+        "$python_bin" "$entry"
+    fi
+    exec setpriv --reuid="$uid" --regid="$gid" --init-groups env \
+      HOME=/var/lib/vpsaggregation-agent/data-plane \
+      SSL_CERT_FILE=/run/secrets/lab-ca.crt \
+      PYTHONPATH="$python_path" \
+      PYTHONDONTWRITEBYTECODE=1 \
+      PYTHONUNBUFFERED=1 \
+      VPSAGG_INVENTORY_INTERVAL_SECONDS=15 \
+      VPSAGG_CONSUMER_INTERVAL_SECONDS=5 \
+      VPSAGG_PROVIDER_TIMEOUT_SECONDS=30 \
+      "$python_bin" "$entry"
+  ) >>"$log" 2>&1 &
+  child=$!
+  for _ in $(seq 1 100); do
+    pid_is_live "$child" && break
+    sleep 0.05
+  done
+  if ! pid_is_live "$child"; then
+    wait "$child" 2>/dev/null || true
+    return 1
+  fi
+  printf '%s\n' "$child" >"$STATE_DIR/$key.pid"
+  date +%s%6N >"$STATE_DIR/$key.enter"
+  : >"$STATE_DIR/$key.active"
+}
+
+start_overlay_daemon() {
+  local unit="$1" key command post namespace child
+  key="$(key_for "$unit")"
+  namespace="$(namespace_from_unit "$unit")"
+  [[ -n "$namespace" ]]
+  ip netns list | awk '{print $1}' | grep -Fxq "$namespace"
+  command="$(value_from_unit "$unit" ExecStart)"
+  post="$(value_from_unit "$unit" ExecStartPost)"
+  [[ -n "$command" && -n "$post" ]]
+  if [[ "${VPSAGG_TEST_OVERLAY_FAILURE:-}" == start ]]; then
+    printf '%s\n' 'injected isolated-lab ExecStart failure' >"$STATE_DIR/$key.log"
+    return 91
+  fi
+  (
+    trap '' HUP
+    exec ip netns exec "$namespace" /usr/bin/env \
+      SSL_CERT_FILE="${SSL_CERT_FILE:-/run/secrets/lab-ca.crt}" \
+      /bin/bash -c "exec $command"
+  ) >"$STATE_DIR/$key.log" 2>&1 &
+  child=$!
+  if [[ "${VPSAGG_TEST_OVERLAY_FAILURE:-}" == post ]]; then
+    # Model systemd's behavior when ExecStart succeeds but ExecStartPost
+    # fails: wait until the real daemon produced its artifacts, then stop the
+    # process and return the post-start failure to the installer.
+    for _ in $(seq 1 100); do
+      [[ -S /run/vpsaggregation-overlay/tailscaled.sock ]] && break
+      pid_is_live "$child" || break
+      sleep 0.1
+    done
+    kill -TERM "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+    printf '%s\n' 'injected isolated-lab ExecStartPost failure' >>"$STATE_DIR/$key.log"
+    return 92
+  fi
+  # Real systemd invokes ExecStartPost once. Any bounded readiness retry belongs
+  # to the production helper itself so this lab cannot mask a startup race.
+  if pid_is_live "$child" && /bin/bash -c "$post" >>"$STATE_DIR/$key.log" 2>&1; then
+    printf '%s\n' "$child" >"$STATE_DIR/$key.pid"
+    date +%s%6N >"$STATE_DIR/$key.enter"
+    : >"$STATE_DIR/$key.active"
+    if [[ "${VPSAGG_TEST_OVERLAY_FAILURE:-}" == final ]]; then
+      # Leave ExecStart and ExecStartPost successful, then invalidate one
+      # managed-state invariant so the production function's final helper
+      # verify is the exact failing boundary.
+      chmod 0644 /var/lib/vpsaggregation-overlay/tailscaled.state
+    fi
+    return 0
+  fi
+  stop_unit "$unit"
+  return 1
+}
+
+start_unit() {
+  local unit key exec_start env_assignment tailscaled_pid
+  unit="$(normalize_unit "$1")"
+  key="$(key_for "$unit")"
+  if [[ "$unit" != "vpsagg-node.service" && -f "$STATE_DIR/$key.active" ]] && is_active "$unit"; then
+    return 0
+  fi
+  case "$unit" in
+    tailscaled.service)
+      tailscaled_pid="$(cat /run/tailscale/tailscaled.pid 2>/dev/null || true)"
+      pid_is_live "$tailscaled_pid"
+      printf '%s\n' "$tailscaled_pid" >"$STATE_DIR/$key.pid"
+      date +%s%6N >"$STATE_DIR/$key.enter"
+      : >"$STATE_DIR/$key.active"
+      ;;
+    vpsaggregation-overlay-netns.service)
+      exec_start="$(value_from_unit "$unit" ExecStart)"
+      if [[ "${VPSAGG_TEST_TRACE_NETNS:-}" == true ]]; then
+        helper_path="${exec_start% setup}"
+        bash -x "$helper_path" setup >"$STATE_DIR/$key.log" 2>&1 || {
+          tail -n 200 "$STATE_DIR/$key.log" >&2
+          return 1
+        }
+      else
+        run_unit_command "$unit" "$exec_start" >"$STATE_DIR/$key.log" 2>&1 || {
+          tail -n 80 "$STATE_DIR/$key.log" >&2
+          return 1
+        }
+      fi
+      date +%s%6N >"$STATE_DIR/$key.enter"
+      : >"$STATE_DIR/$key.active"
+      ;;
+    vpsaggregation-overlay-port.socket)
+      start_udp_reservation "$unit"
+      ;;
+    vpsaggregation-overlay.service)
+      start_overlay_daemon "$unit"
+      ;;
+    vpsaggregation-data-plane.service)
+      stop_unit "$unit"
+      start_data_plane "$unit"
+      ;;
+    vpsagg-node.service)
+      exec_start="$(value_from_unit "$unit" ExecStart)"
+      env_assignment="$(value_from_unit "$unit" Environment)"
+      [[ -x "$exec_start" ]]
+      env "$env_assignment" "$exec_start" >"$STATE_DIR/$key.log" 2>&1
+      date +%s%6N >"$STATE_DIR/$key.enter"
+      : >"$STATE_DIR/$key.active"
+      ;;
+    *.timer) start_timer "$unit" ;;
+    *) return 1 ;;
+  esac
+}
+
+is_active() {
+  local unit key pid
+  unit="$(normalize_unit "$1")"
+  key="$(key_for "$unit")"
+  [[ -f "$STATE_DIR/$key.active" ]] || return 1
+  case "$unit" in
+    vpsagg-node.service|vpsaggregation-overlay-netns.service) return 0 ;;
+    vpsaggregation-overlay-port.socket)
+      pid="$(cat "$STATE_DIR/$key.supervisor" 2>/dev/null || true)"
+      pid_is_live "$pid"
+      return
+      ;;
+    *.timer)
+      pid="$(cat "$STATE_DIR/$key.supervisor" 2>/dev/null || true)"
+      pid_is_live "$pid"
+      return
+      ;;
+  esac
+  pid="$(unit_pid "$unit" || true)"
+  pid_is_live "$pid"
+}
+
+args=()
+for argument in "$@"; do
+  case "$argument" in
+    --no-pager|--full) ;;
+    *) args+=("$argument") ;;
+  esac
+done
+[[ ${#args[@]} -gt 0 ]]
+command="${args[0]}"
+args=("${args[@]:1}")
+
+case "$command" in
+  daemon-reload|reset-failed) exit 0 ;;
+  start|restart)
+    for unit in "${args[@]}"; do
+      [[ "$unit" == --* ]] && continue
+      [[ "$command" == restart ]] && stop_unit "$unit"
+      start_unit "$unit"
+    done
+    ;;
+  stop)
+    for unit in "${args[@]}"; do
+      [[ "$unit" == --* ]] && continue
+      if [[ "$unit" == vpsaggregation-overlay-port.socket ]]; then
+        stop_port_service
+      fi
+      stop_unit "$unit"
+    done
+    ;;
+  enable)
+    start_now=false
+    for unit in "${args[@]}"; do
+      if [[ "$unit" == --now ]]; then start_now=true; continue; fi
+      key="$(key_for "$unit")"
+      : >"$STATE_DIR/$key.enabled"
+      if "$start_now"; then
+        start_unit "$unit"
+      fi
+    done
+    ;;
+  disable)
+    stop_now=false
+    for unit in "${args[@]}"; do
+      if [[ "$unit" == --now ]]; then stop_now=true; continue; fi
+      key="$(key_for "$unit")"
+      rm -f "$STATE_DIR/$key.enabled"
+      if "$stop_now"; then
+        stop_unit "$unit"
+      fi
+    done
+    ;;
+  is-active)
+    is_active "${args[-1]}"
+    ;;
+  is-enabled)
+    unit="${args[-1]}"
+    key="$(key_for "$unit")"
+    [[ -f "$STATE_DIR/$key.enabled" ]]
+    ;;
+  show)
+    property=""
+    unit=""
+    for argument in "${args[@]}"; do
+      case "$argument" in
+        --property=*) property="${argument#--property=}" ;;
+        --value) ;;
+        *) unit="$argument" ;;
+      esac
+    done
+    key="$(key_for "$unit")"
+    case "$property" in
+      LoadState)
+        [[ -f "$UNIT_DIR/$(normalize_unit "$unit")" ]] || exit 1
+        printf 'loaded\n'
+        ;;
+      FragmentPath)
+        fragment="$UNIT_DIR/$(normalize_unit "$unit")"
+        [[ -f "$fragment" ]] || exit 1
+        printf '%s\n' "$fragment"
+        ;;
+      DropInPaths) printf '\n' ;;
+      ActiveState)
+        if is_active "$unit"; then
+          printf 'active\n'
+        else
+          printf 'inactive\n'
+        fi
+        ;;
+      MainPID) unit_pid "$unit" || printf '0\n' ;;
+      ActiveEnterTimestampMonotonic) cat "$STATE_DIR/$key.enter" 2>/dev/null || printf '0\n' ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  status)
+    unit="${args[-1]}"
+    key="$(key_for "$unit")"
+    if is_active "$unit"; then
+      printf '%s active (shim, MainPID=%s)\n' "$(normalize_unit "$unit")" "$(unit_pid "$unit" || true)"
+      exit 0
+    fi
+    printf '%s inactive (shim)\n' "$(normalize_unit "$unit")"
+    tail -n 80 "$STATE_DIR/$key.log" 2>/dev/null || true
+    exit 3
+    ;;
+  *)
+    printf 'unsupported systemctl shim operation: %s\n' "$command" >&2
+    exit 2
+    ;;
+esac

@@ -1,615 +1,545 @@
-<template>
-  <div class="w-full min-h-screen transition-colors duration-300">
-    <!-- 顶部导航 - 磨砂玻璃 -->
-    <header :class="isDark ? 'glass-card-dark' : 'glass-card-light'" class="fixed top-0 left-0 right-0 h-16 z-50 transition-all duration-300">
-      <div class="max-w-7xl mx-auto h-full px-8 flex items-center justify-between">
-        <!-- Logo -->
-        <div class="flex items-center gap-3">
-          <div :class="isDark
-            ? 'bg-white/10 backdrop-blur-md text-white border border-white/10'
-            : 'bg-black/5 backdrop-blur-md text-gray-900 border border-black/10'"
-            class="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm transition-all duration-300">
-            M
-          </div>
-          <div>
-            <p :class="isDark ? 'text-white' : 'text-gray-900'" class="text-sm font-bold transition-colors duration-300">Midnight</p>
-            <p :class="isDark ? 'text-white/40' : 'text-gray-500'" class="text-xs transition-colors duration-300">VPS 监控</p>
-          </div>
-        </div>
-        <!-- 导航 -->
-        <div class="flex items-center gap-6">
-          <router-link to="/" :class="isDark ? 'text-white/50 hover:text-white' : 'text-gray-500 hover:text-gray-900'" class="text-sm font-medium transition-all duration-300">
-            监控中心
-          </router-link>
-          <router-link to="/nodes" :class="isDark ? 'text-white/50 hover:text-white' : 'text-gray-500 hover:text-gray-900'" class="text-sm font-medium transition-all duration-300">
-            节点入口
-          </router-link>
-          <router-link to="/access" :class="isDark
-            ? 'bg-white/10 backdrop-blur-sm text-white border border-white/20'
-            : 'bg-black/5 backdrop-blur-sm text-gray-900 border border-black/10'"
-            class="text-sm font-bold px-4 py-1.5 rounded-lg transition-all duration-300">
-            设备接入
-          </router-link>
-        </div>
-        <!-- 操作 -->
-        <div class="flex items-center gap-3">
-          <button @click="toggleTheme" :class="isDark
-            ? 'hover:bg-white/10 text-white/60 hover:text-white border border-white/10'
-            : 'hover:bg-black/5 text-gray-500 hover:text-gray-900 border border-black/10'"
-            class="p-2 rounded-lg transition-all duration-300 backdrop-blur-sm">
-            <span class="material-symbols-outlined">{{ isDark ? 'light_mode' : 'dark_mode' }}</span>
-          </button>
-          <button :class="isDark
-            ? 'hover:bg-white/10 text-white/60 hover:text-white border border-white/10'
-            : 'hover:bg-black/5 text-gray-500 hover:text-gray-900 border border-black/10'"
-            class="p-2 rounded-lg transition-all duration-300 backdrop-blur-sm">
-            <span class="material-symbols-outlined">settings</span>
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <!-- 主内容 -->
-    <main class="pt-16 pb-8">
-      <div class="max-w-7xl mx-auto px-8 space-y-6">
-        <!-- 标题区 -->
-        <div class="pt-8">
-          <h1 :class="isDark ? 'text-white' : 'text-gray-900'" class="text-4xl font-bold tracking-tight transition-colors duration-300">设备接入</h1>
-          <p :class="isDark ? 'text-white/50' : 'text-gray-500'" class="mt-2 transition-colors duration-300">统一管理网络中的所有设备接入请求</p>
-        </div>
-
-        <!-- 接入代码 -->
-        <div :class="isDark ? 'glass-card-dark' : 'glass-card-light'" class="glass-card p-6 transition-all duration-300 animate-slide-up">
-          <div class="flex items-center gap-3 mb-4">
-            <div :class="isDark ? 'bg-white/10' : 'bg-black/5'" class="w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-300">
-              <span class="material-symbols-outlined text-xl" :class="isDark ? 'text-white' : 'text-gray-900'">key</span>
-            </div>
-            <div>
-              <h2 :class="isDark ? 'text-white' : 'text-gray-900'" class="font-bold text-base transition-colors duration-300">接入代码</h2>
-              <p :class="isDark ? 'text-white/40' : 'text-gray-400'" class="text-xs transition-colors duration-300">复制以下命令，在需要接入的设备上执行</p>
-            </div>
-          </div>
-          <!-- 代码区 -->
-          <div :class="isDark ? 'bg-black/30 border-white/10' : 'bg-black/5 border-black/10'" class="rounded-lg p-4 mb-4 border transition-colors duration-300">
-            <code :class="isDark ? 'text-emerald-400/90' : 'text-emerald-600'" class="font-mono text-sm break-all select-all">
-              {{ accessCode }}
-            </code>
-          </div>
-          <!-- 操作按钮 -->
-          <div class="flex items-center gap-3">
-            <button @click="copyCode" class="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all duration-200"
-              :class="isDark
-                ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/20 backdrop-blur-sm'
-                : 'bg-green-50 hover:bg-green-100 text-green-700 border border-green-200'">
-              <span class="material-symbols-outlined text-lg">{{ copySuccess ? 'check' : 'content_copy' }}</span>
-              {{ copySuccess ? '已复制' : '复制代码' }}
-            </button>
-            <button @click="regenerateCode" class="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all duration-200"
-              :class="isDark
-                ? 'glass-btn-dark text-white/80 hover:text-white'
-                : 'bg-black/5 hover:bg-black/10 text-gray-700 border border-black/10'">
-              <span class="material-symbols-outlined text-lg">refresh</span>
-              生成新代码
-            </button>
-            <button @click="shareLink" class="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all duration-200"
-              :class="isDark
-                ? 'glass-btn-dark text-white/80 hover:text-white'
-                : 'bg-black/5 hover:bg-black/10 text-gray-700 border border-black/10'">
-              <span class="material-symbols-outlined text-lg">share</span>
-              分享链接
-            </button>
-          </div>
-        </div>
-
-        <!-- 待审批设备 -->
-        <div class="transition-all duration-300 animate-slide-up" style="animation-delay: 0.05s">
-          <div class="flex items-center justify-between mb-4">
-            <div class="flex items-center gap-3">
-              <div :class="isDark ? 'bg-amber-500/10' : 'bg-amber-50'" class="w-8 h-8 rounded-lg flex items-center justify-center transition-colors duration-300">
-                <span class="material-symbols-outlined text-lg" :class="isDark ? 'text-amber-400' : 'text-amber-600'">pending</span>
-              </div>
-              <h2 :class="isDark ? 'text-white' : 'text-gray-900'" class="text-xl font-bold tracking-tight transition-colors duration-300">
-                待审批
-                <span :class="isDark ? 'text-white/40' : 'text-gray-400'" class="text-base font-normal ml-1">{{ pendingDevices.length }}</span>
-              </h2>
-            </div>
-            <div class="flex items-center gap-2" v-if="pendingDevices.length > 0">
-              <button @click="approveAll" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200"
-                :class="isDark ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/20' : 'bg-green-50 hover:bg-green-100 text-green-700 border border-green-200'">
-                <span class="material-symbols-outlined text-base">check_circle</span>
-                全部同意
-              </button>
-              <button @click="rejectAll" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200"
-                :class="isDark ? 'bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20' : 'bg-red-50 hover:bg-red-100 text-red-700 border border-red-200'">
-                <span class="material-symbols-outlined text-base">cancel</span>
-                全部拒绝
-              </button>
-            </div>
-          </div>
-
-          <!-- 待审批列表 -->
-          <div :class="isDark ? 'glass-card-dark' : 'glass-card-light'" class="glass-card overflow-hidden">
-            <div v-if="pendingDevices.length > 0">
-              <div
-                v-for="(device, idx) in pendingDevices"
-                :key="device.id"
-                class="px-6 py-5 transition-all duration-200"
-                :style="idx > 0 ? (isDark ? 'border-t border-white/5' : 'border-t border-black/5') : ''"
-              >
-                <div class="flex items-center justify-between">
-                  <div class="flex items-center gap-4">
-                    <div :class="isDark ? 'bg-amber-500/10 border-amber-500/20' : 'bg-amber-50 border-amber-200'" class="w-12 h-12 rounded-xl flex items-center justify-center border transition-colors duration-300">
-                      <span class="material-symbols-outlined text-xl" :class="isDark ? 'text-amber-400' : 'text-amber-600'">{{ device.icon }}</span>
-                    </div>
-                    <div>
-                      <p :class="isDark ? 'text-white' : 'text-gray-900'" class="font-semibold text-sm transition-colors duration-300">{{ device.name }}</p>
-                      <div class="flex items-center gap-3 mt-1">
-                        <span :class="isDark ? 'text-white/40' : 'text-gray-400'" class="font-mono text-xs transition-colors duration-300">{{ device.ip }}</span>
-                        <span :class="isDark ? 'text-white/30' : 'text-gray-300'" class="text-xs">·</span>
-                        <span :class="isDark ? 'text-white/40' : 'text-gray-400'" class="text-xs transition-colors duration-300">{{ device.os }}</span>
-                        <span :class="isDark ? 'text-white/30' : 'text-gray-300'" class="text-xs">·</span>
-                        <span :class="isDark ? 'text-white/40' : 'text-gray-400'" class="text-xs transition-colors duration-300">请求于 {{ device.time }}</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <button @click="approveDevice(device.id)" class="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200"
-                      :class="isDark ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/30 backdrop-blur-sm' : 'bg-green-50 hover:bg-green-100 text-green-700 border border-green-200'">
-                      <span class="material-symbols-outlined text-base">check</span>
-                      同意
-                    </button>
-                    <button @click="rejectDevice(device.id)" class="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200"
-                      :class="isDark ? 'bg-red-500/20 hover:bg-red-500/30 text-red-400 border border-red-500/30 backdrop-blur-sm' : 'bg-red-50 hover:bg-red-100 text-red-700 border border-red-200'">
-                      <span class="material-symbols-outlined text-base">close</span>
-                      拒绝
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <!-- 空状态 -->
-            <div v-else class="py-12 text-center">
-              <span class="material-symbols-outlined text-4xl mb-3" :class="isDark ? 'text-white/15' : 'text-gray-300'">verified_user</span>
-              <p :class="isDark ? 'text-white/30' : 'text-gray-400'" class="text-sm">暂无待审批设备</p>
-            </div>
-          </div>
-        </div>
-
-        <!-- 已接入设备 -->
-        <div class="transition-all duration-300 animate-slide-up" style="animation-delay: 0.1s">
-          <div class="flex items-center justify-between mb-4">
-            <div class="flex items-center gap-3">
-              <div :class="isDark ? 'bg-emerald-500/10' : 'bg-emerald-50'" class="w-8 h-8 rounded-lg flex items-center justify-center transition-colors duration-300">
-                <span class="material-symbols-outlined text-lg" :class="isDark ? 'text-emerald-400' : 'text-emerald-600'">devices</span>
-              </div>
-              <h2 :class="isDark ? 'text-white' : 'text-gray-900'" class="text-xl font-bold tracking-tight transition-colors duration-300">
-                已接入设备
-                <span :class="isDark ? 'text-white/40' : 'text-gray-400'" class="text-base font-normal ml-1">{{ filteredDevices.length }}</span>
-              </h2>
-            </div>
-            <div class="flex items-center gap-4">
-              <!-- 筛选 -->
-              <div class="flex items-center gap-1 p-1 rounded-xl" :class="isDark ? 'bg-white/5' : 'bg-black/5'">
-                <button v-for="f in filters" :key="f.value" @click="statusFilter = f.value"
-                  class="px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200"
-                  :class="statusFilter === f.value
-                    ? (isDark ? 'bg-white/10 text-white shadow-sm' : 'bg-white text-gray-900 shadow-sm')
-                    : (isDark ? 'text-white/40 hover:text-white/70' : 'text-gray-400 hover:text-gray-700')">
-                  {{ f.label }}
-                </button>
-              </div>
-              <!-- 搜索 -->
-              <div class="relative">
-                <input
-                  v-model="searchQuery"
-                  :class="isDark ? 'glass-input-dark text-white placeholder-white/40' : 'glass-input-light text-gray-900 placeholder-gray-400'"
-                  class="w-52 pl-10 pr-4 py-2.5 rounded-xl text-sm focus:outline-none transition-all backdrop-blur-md"
-                  placeholder="搜索设备..."
-                />
-                <span class="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2" :class="isDark ? 'text-white/40' : 'text-gray-400'" style="font-size: 18px;">search</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- 设备列表 -->
-          <div :class="isDark ? 'glass-card-dark' : 'glass-card-light'" class="glass-card overflow-hidden">
-            <div v-if="filteredDevices.length > 0">
-              <div
-                v-for="(device, idx) in filteredDevices"
-                :key="device.id"
-                class="px-6 py-4 flex items-center justify-between transition-all duration-200 group"
-                :style="idx > 0 ? (isDark ? 'border-t border-white/5' : 'border-t border-black/5') : ''"
-              >
-                <div class="flex items-center gap-4">
-                  <div :class="device.status === 'online'
-                    ? (isDark ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-green-50 border-green-200 text-green-600')
-                    : (isDark ? 'bg-white/5 border-white/10 text-white/30' : 'bg-gray-100 border-gray-200 text-gray-400')"
-                    class="w-10 h-10 rounded-xl flex items-center justify-center border transition-all duration-300">
-                    <span class="material-symbols-outlined text-lg">{{ device.icon }}</span>
-                  </div>
-                  <div>
-                    <div class="flex items-center gap-2">
-                      <p :class="isDark ? 'text-white' : 'text-gray-900'" class="font-medium text-sm transition-colors duration-300">{{ device.name }}</p>
-                      <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium backdrop-blur-sm"
-                        :class="device.status === 'online'
-                          ? (isDark ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' : 'bg-green-100 text-green-700 border border-green-200')
-                          : (isDark ? 'bg-white/5 text-white/40 border border-white/10' : 'bg-gray-100 text-gray-500 border border-gray-200')">
-                        <span class="w-1.5 h-1.5 rounded-full" :class="device.status === 'online' ? 'bg-emerald-400 animate-glow-pulse' : 'bg-gray-400'"></span>
-                        {{ device.status === 'online' ? '在线' : '离线' }}
-                      </span>
-                    </div>
-                    <div class="flex items-center gap-3 mt-0.5">
-                      <span :class="isDark ? 'text-white/40' : 'text-gray-400'" class="font-mono text-xs transition-colors duration-300">{{ device.ip }}</span>
-                      <span :class="isDark ? 'text-white/30' : 'text-gray-300'" class="text-xs">·</span>
-                      <span :class="isDark ? 'text-white/40' : 'text-gray-400'" class="text-xs transition-colors duration-300">最后活跃 {{ device.lastSeen }}</span>
-                    </div>
-                  </div>
-                </div>
-                <button @click="revokeDevice(device.id)" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 opacity-0 group-hover:opacity-100"
-                  :class="isDark ? 'bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20' : 'bg-red-50 hover:bg-red-100 text-red-700 border border-red-200'">
-                  <span class="material-symbols-outlined text-base">link_off</span>
-                  撤销
-                </button>
-              </div>
-            </div>
-            <!-- 空状态 -->
-            <div v-else class="py-12 text-center">
-              <span class="material-symbols-outlined text-4xl mb-3" :class="isDark ? 'text-white/15' : 'text-gray-300'">device_unknown</span>
-              <p :class="isDark ? 'text-white/30' : 'text-gray-400'" class="text-sm">没有找到匹配的设备</p>
-            </div>
-          </div>
-
-          <!-- 底部统计 -->
-          <div class="flex items-center gap-6 mt-3 px-2">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-              <span :class="isDark ? 'text-white/50' : 'text-gray-500'" class="text-xs transition-colors duration-300">在线 {{ onlineCount }}</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-gray-400"></span>
-              <span :class="isDark ? 'text-white/50' : 'text-gray-500'" class="text-xs transition-colors duration-300">离线 {{ offlineCount }}</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-amber-400"></span>
-              <span :class="isDark ? 'text-white/50' : 'text-gray-500'" class="text-xs transition-colors duration-300">待审批 {{ pendingDevices.length }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 底部空间 -->
-        <div class="h-12"></div>
-      </div>
-    </main>
-
-    <!-- Toast 通知容器 -->
-    <ToastContainer ref="toastContainer" />
-
-    <!-- 确认对话框 -->
-    <ConfirmDialog
-      v-if="confirmDialog.show"
-      :isDark="isDark"
-      :title="confirmDialog.title"
-      :message="confirmDialog.message"
-      :type="confirmDialog.type"
-      @confirm="handleConfirm"
-      @cancel="handleCancel"
-    />
-  </div>
-</template>
-
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { useTheme } from '@/composables/useTheme'
-import ToastContainer from '@/components/ToastContainer.vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  CheckmarkCircleOutline,
+  CloseOutline,
+  RefreshOutline,
+  SearchOutline,
+  ShieldCheckmarkOutline,
+  WarningOutline,
+} from '@vicons/ionicons5'
+import {
+  getOverlayHealth,
+  listNetworkIdentities,
+  listOverlayNodes,
+  revokeNetworkIdentity,
+} from '@/api/nodes'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import ConsolePageHeader from '@/components/ConsolePageHeader.vue'
+import PaginationBar from '@/components/PaginationBar.vue'
+import StatCard from '@/components/StatCard.vue'
+import { formatApiError, formatTimeOnly } from '@/utils/nodeDisplay'
 
-const themeStore = useTheme()
-const isDark = computed(() => themeStore.isDark)
-const toggleTheme = () => themeStore.toggleTheme()
+const activeTab = ref('nodes') // nodes | identities
+const loading = ref(false)
+const initialLoaded = ref(false)
+const errorMessage = ref('')
+const toast = ref(null)
+const lastSyncedAt = ref('')
 
-// Toast 和确认对话框
-const toastContainer = ref(null)
-const confirmDialog = ref({
-  show: false,
-  title: '',
-  message: '',
-  type: 'danger',
-  onConfirm: null,
-})
+const overlayHealth = ref(null)
+const overlayNodes = ref([])
+const identities = ref([])
 
-function showToast(message, type = 'success') {
-  toastContainer.value?.addToast(message, type)
-}
+// Tab 1 filters & pagination
+const nodeSearch = ref('')
+const nodeStateFilter = ref('all') // all | online | offline
+const nodePage = ref(1)
+const nodePageSize = ref(8)
 
-function showConfirm(title, message, onConfirm, type = 'danger') {
-  confirmDialog.value = { show: true, title, message, type, onConfirm }
-}
+// Tab 2 filters & pagination
+const identitySearch = ref('')
+const identityStateFilter = ref('all') // all | bound | revoked
+const identityPage = ref(1)
+const identityPageSize = ref(8)
+const PAGE_SIZES = [8, 12, 20, 50]
 
-function handleConfirm() {
-  confirmDialog.value.onConfirm?.()
-  confirmDialog.value.show = false
-}
+const revokeTarget = ref(null)
+const revokingId = ref('')
+let toastTimer = null
 
-function handleCancel() {
-  confirmDialog.value.show = false
-}
-
-// 接入代码
-const accessCode = ref('curl -fsSL https://api.example.com/join?token=' + generateToken() + ' | bash')
-const copySuccess = ref(false)
-
-function generateToken() {
-  return Array.from({ length: 32 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('')
-}
-
-async function copyCode() {
-  try {
-    await navigator.clipboard.writeText(accessCode.value)
-    copySuccess.value = true
-    showToast('接入代码已复制到剪贴板', 'success')
-    setTimeout(() => { copySuccess.value = false }, 2000)
-  } catch (e) {
-    // fallback
-    const ta = document.createElement('textarea')
-    ta.value = accessCode.value
-    document.body.appendChild(ta)
-    ta.select()
-    document.execCommand('copy')
-    document.body.removeChild(ta)
-    copySuccess.value = true
-    showToast('接入代码已复制到剪贴板', 'success')
-    setTimeout(() => { copySuccess.value = false }, 2000)
-  }
-}
-
-function regenerateCode() {
-  accessCode.value = 'curl -fsSL https://api.example.com/join?token=' + generateToken() + ' | bash'
-  showToast('已生成新的接入代码', 'info')
-  saveData()
-}
-
-function shareLink() {
-  const link = accessCode.value.replace('curl -fsSL ', '').replace(' | bash', '')
-  navigator.clipboard?.writeText(link)
-  showToast('接入链接已复制到剪贴板', 'success')
-}
-
-// 待审批设备
-const pendingDevices = ref([
-  { id: 1, name: 'MacBook Pro M3 Max', ip: '192.168.1.100', os: 'macOS 14.2', time: '2分钟前', icon: 'laptop_mac' },
-  { id: 2, name: 'Ubuntu Server 22.04', ip: '10.0.0.50', os: 'Ubuntu 22.04 LTS', time: '5分钟前', icon: 'terminal' },
-  { id: 3, name: 'iPhone 15 Pro', ip: '192.168.1.105', os: 'iOS 17.3', time: '12分钟前', icon: 'smartphone' },
-])
-
-function approveDevice(id) {
-  const device = pendingDevices.value.find(d => d.id === id)
-  if (device) {
-    connectedDevices.value.unshift({ ...device, status: 'online', lastSeen: '刚刚', id: Date.now() })
-    pendingDevices.value = pendingDevices.value.filter(d => d.id !== id)
-    showToast(`已同意 ${device.name} 的接入请求`, 'success')
-    saveData()
-  }
-}
-
-function rejectDevice(id) {
-  const device = pendingDevices.value.find(d => d.id === id)
-  if (!device) return
-
-  showConfirm(
-    '拒绝接入请求',
-    `确定要拒绝 ${device.name} 的接入请求吗？此操作无法撤销。`,
-    () => {
-      pendingDevices.value = pendingDevices.value.filter(d => d.id !== id)
-      showToast(`已拒绝 ${device.name} 的接入请求`, 'warning')
-      saveData()
-    },
-    'warning'
-  )
-}
-
-function approveAll() {
-  if (pendingDevices.value.length === 0) return
-
-  showConfirm(
-    '批量同意接入',
-    `确定要同意全部 ${pendingDevices.value.length} 个设备的接入请求吗？`,
-    () => {
-      const count = pendingDevices.value.length
-      pendingDevices.value.forEach(d => {
-        connectedDevices.value.unshift({ ...d, status: 'online', lastSeen: '刚刚', id: Date.now() + Math.random() })
-      })
-      pendingDevices.value = []
-      showToast(`已同意 ${count} 个设备的接入请求`, 'success')
-      saveData()
-    },
-    'info'
-  )
-}
-
-function rejectAll() {
-  if (pendingDevices.value.length === 0) return
-
-  showConfirm(
-    '批量拒绝接入',
-    `确定要拒绝全部 ${pendingDevices.value.length} 个设备的接入请求吗？此操作无法撤销。`,
-    () => {
-      const count = pendingDevices.value.length
-      pendingDevices.value = []
-      showToast(`已拒绝 ${count} 个设备的接入请求`, 'warning')
-      saveData()
-    },
-    'warning'
-  )
-}
-
-// 已接入设备
-const connectedDevices = ref([
-  { id: 4, name: 'MacBook-Air-M2', ip: '192.168.1.101', status: 'online', lastSeen: '刚刚', icon: 'laptop_mac' },
-  { id: 5, name: 'iPhone-15', ip: '192.168.1.102', status: 'online', lastSeen: '3分钟前', icon: 'smartphone' },
-  { id: 6, name: 'Ubuntu-VM-01', ip: '10.0.0.10', status: 'online', lastSeen: '刚刚', icon: 'terminal' },
-  { id: 7, name: 'Windows-Desktop', ip: '192.168.1.110', status: 'online', lastSeen: '10分钟前', icon: 'desktop_windows' },
-  { id: 8, name: 'Raspberry-Pi-4', ip: '10.0.0.20', status: 'online', lastSeen: '5分钟前', icon: 'memory' },
-  { id: 9, name: 'iPad-Pro', ip: '192.168.1.115', status: 'offline', lastSeen: '2小时前', icon: 'tablet_mac' },
-  { id: 10, name: 'Android-Phone', ip: '192.168.1.120', status: 'online', lastSeen: '1分钟前', icon: 'smartphone' },
-  { id: 11, name: 'Synology-NAS', ip: '10.0.0.30', status: 'online', lastSeen: '刚刚', icon: 'storage' },
-  { id: 12, name: 'Work-Laptop', ip: '192.168.1.130', status: 'offline', lastSeen: '1天前', icon: 'laptop' },
-  { id: 13, name: 'Hackintosh', ip: '192.168.1.140', status: 'offline', lastSeen: '3天前', icon: 'desktop_mac' },
-  { id: 14, name: 'Steam-Deck', ip: '192.168.1.150', status: 'online', lastSeen: '30分钟前', icon: 'gamepad' },
-])
-
-function revokeDevice(id) {
-  const device = connectedDevices.value.find(d => d.id === id)
-  if (!device) return
-
-  showConfirm(
-    '撤销设备接入',
-    `确定要撤销 ${device.name} 的接入权限吗？设备将无法继续访问网络。`,
-    () => {
-      connectedDevices.value = connectedDevices.value.filter(d => d.id !== id)
-      showToast(`已撤销 ${device.name} 的接入权限`, 'warning')
-      saveData()
-    },
-    'danger'
-  )
-}
-
-// 搜索和筛选
-const searchQuery = ref('')
-const statusFilter = ref('all')
-
-const filters = [
-  { label: '全部', value: 'all' },
-  { label: '在线', value: 'online' },
-  { label: '离线', value: 'offline' },
+const NODE_TABS = [
+  { key: 'all', label: '全部' },
+  { key: 'online', label: '在线' },
+  { key: 'offline', label: '离线' },
 ]
 
-const filteredDevices = computed(() => {
-  let list = connectedDevices.value
-  if (statusFilter.value !== 'all') {
-    list = list.filter(d => d.status === statusFilter.value)
-  }
-  if (searchQuery.value) {
-    const q = searchQuery.value.toLowerCase()
-    list = list.filter(d =>
-      d.name.toLowerCase().includes(q) ||
-      d.ip.includes(q) ||
-      d.os?.toLowerCase().includes(q)
-    )
-  }
-  return list
+const IDENTITY_TABS = [
+  { key: 'all', label: '全部' },
+  { key: 'bound', label: '已绑定' },
+  { key: 'revoked', label: '已撤销' },
+]
+
+function showToast(message, tone = 'success') {
+  toast.value = { message, tone }
+  if (toastTimer) window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => { toast.value = null }, 3000)
+}
+
+const isOverlayHealthy = computed(() => ['ok', 'healthy', 'online'].includes(String(overlayHealth.value?.status || '').toLowerCase()))
+const onlineOverlayCount = computed(() => overlayNodes.value.filter((n) => n.online).length)
+const offlineOverlayCount = computed(() => overlayNodes.value.length - onlineOverlayCount.value)
+const boundIdentityCount = computed(() => identities.value.filter((i) => i.state === 'bound').length)
+const revokedIdentityCount = computed(() => identities.value.filter((i) => i.state !== 'bound').length)
+
+const nodeTabCounts = computed(() => ({
+  all: overlayNodes.value.length,
+  online: onlineOverlayCount.value,
+  offline: offlineOverlayCount.value,
+}))
+
+const identityTabCounts = computed(() => ({
+  all: identities.value.length,
+  bound: boundIdentityCount.value,
+  revoked: revokedIdentityCount.value,
+}))
+
+const hasNodeFilters = computed(() => Boolean(nodeStateFilter.value !== 'all' || nodeSearch.value.trim()))
+const hasIdentityFilters = computed(() => Boolean(identityStateFilter.value !== 'all' || identitySearch.value.trim()))
+
+const filteredOverlayNodes = computed(() => {
+  const q = nodeSearch.value.trim().toLowerCase()
+  return overlayNodes.value.filter((node) => {
+    if (nodeStateFilter.value === 'online' && !node.online) return false
+    if (nodeStateFilter.value === 'offline' && node.online) return false
+    if (!q) return true
+    return [node.id, node.given_name, node.name, ...(node.ip_addresses || []), ...(node.tags || [])]
+      .some((v) => String(v || '').toLowerCase().includes(q))
+  })
 })
 
-const onlineCount = computed(() => connectedDevices.value.filter(d => d.status === 'online').length)
-const offlineCount = computed(() => connectedDevices.value.filter(d => d.status === 'offline').length)
+const filteredIdentities = computed(() => {
+  const q = identitySearch.value.trim().toLowerCase()
+  return identities.value.filter((item) => {
+    if (identityStateFilter.value === 'bound' && item.state !== 'bound') return false
+    if (identityStateFilter.value === 'revoked' && item.state === 'bound') return false
+    if (!q) return true
+    return [item.node_id, item.provider, item.provider_node_id, item.state, ...(item.addresses || [])]
+      .some((v) => String(v || '').toLowerCase().includes(q))
+  })
+})
 
-// LocalStorage 持久化
-const STORAGE_KEY = '__access_data'
+const nodePageCount = computed(() => Math.max(1, Math.ceil(filteredOverlayNodes.value.length / nodePageSize.value)))
+const pagedOverlayNodes = computed(() => {
+  const safe = Math.min(nodePage.value, nodePageCount.value)
+  const start = (safe - 1) * nodePageSize.value
+  return filteredOverlayNodes.value.slice(start, start + nodePageSize.value)
+})
 
-function saveData() {
+const identityPageCount = computed(() => Math.max(1, Math.ceil(filteredIdentities.value.length / identityPageSize.value)))
+const pagedIdentities = computed(() => {
+  const safe = Math.min(identityPage.value, identityPageCount.value)
+  const start = (safe - 1) * identityPageSize.value
+  return filteredIdentities.value.slice(start, start + identityPageSize.value)
+})
+
+function resetNodeFilters() {
+  nodeStateFilter.value = 'all'
+  nodeSearch.value = ''
+  nodePage.value = 1
+}
+
+function resetIdentityFilters() {
+  identityStateFilter.value = 'all'
+  identitySearch.value = ''
+  identityPage.value = 1
+}
+
+async function refreshAll() {
+  loading.value = true
+  errorMessage.value = ''
   try {
-    const data = {
-      accessCode: accessCode.value,
-      pendingDevices: pendingDevices.value,
-      connectedDevices: connectedDevices.value,
-      timestamp: Date.now(),
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
-  } catch (e) {
-    console.error('保存数据失败:', e)
+    const [healthRes, nodesRes, identitiesRes] = await Promise.allSettled([
+      getOverlayHealth(),
+      listOverlayNodes(),
+      listNetworkIdentities(),
+    ])
+    overlayHealth.value = healthRes.status === 'fulfilled' ? healthRes.value : { status: 'unavailable' }
+    overlayNodes.value = nodesRes.status === 'fulfilled' ? (nodesRes.value?.nodes || []) : []
+    identities.value = identitiesRes.status === 'fulfilled' ? (identitiesRes.value || []) : []
+    initialLoaded.value = true
+    lastSyncedAt.value = new Date().toISOString()
+  } catch (err) {
+    errorMessage.value = formatApiError(err, '加载私网状态失败。')
+  } finally {
+    loading.value = false
   }
 }
 
-function loadData() {
+async function confirmRevoke() {
+  if (!revokeTarget.value || revokingId.value) return
+  const target = revokeTarget.value
+  revokingId.value = target.identity_id
+  errorMessage.value = ''
   try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored) {
-      const data = JSON.parse(stored)
-      accessCode.value = data.accessCode || accessCode.value
-      pendingDevices.value = data.pendingDevices || pendingDevices.value
-      connectedDevices.value = data.connectedDevices || connectedDevices.value
-    }
-  } catch (e) {
-    console.error('加载数据失败:', e)
+    await revokeNetworkIdentity(target.identity_id)
+    revokeTarget.value = null
+    await refreshAll()
+    showToast(`已撤销节点 ${target.node_id} 的私网身份绑定`)
+  } catch (err) {
+    errorMessage.value = formatApiError(err, '撤销身份失败。')
+    revokeTarget.value = null
+  } finally {
+    revokingId.value = ''
   }
 }
 
-onMounted(() => {
-  loadData()
+watch([nodeStateFilter, nodeSearch], () => { nodePage.value = 1 })
+watch([identityStateFilter, identitySearch], () => { identityPage.value = 1 })
+
+onMounted(refreshAll)
+onBeforeUnmount(() => {
+  if (toastTimer) window.clearTimeout(toastTimer)
 })
 </script>
 
-<style scoped>
-/* 磨砂玻璃基础样式 */
-.glass-card-dark {
-  background: rgba(23, 23, 23, 0.5);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
+<template>
+  <div class="flex min-h-full flex-col bg-[#f8fafc] tabular-nums dark:bg-[#0d1211] xl:h-full xl:overflow-hidden">
+    <ConsolePageHeader
+      title="设备与私网"
+      description="统一管理 Headscale Overlay 控制面健康状态、私网隧道节点与控制面权威身份绑定。"
+    >
+      <template #badges>
+        <span
+          class="ui-status gap-1.5"
+          :class="isOverlayHealthy
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
+            : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'"
+        >
+          <span class="h-2 w-2 rounded-full" :class="isOverlayHealthy ? 'bg-emerald-500' : 'bg-amber-500'"></span>
+          <span>Overlay · {{ overlayHealth?.status || '检测中' }}</span>
+        </span>
+      </template>
 
-.glass-card-light {
-  background: rgba(255, 255, 255, 0.5);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(0, 0, 0, 0.1);
-}
+      <template #actions>
+        <span v-if="lastSyncedAt" class="hidden whitespace-nowrap text-right text-xs text-gray-500 xl:inline dark:text-gray-400">
+          同步 {{ formatTimeOnly(lastSyncedAt) }}
+        </span>
 
-.glass-card {
-  border-radius: 10px;
-}
+        <div
+          class="inline-flex h-9 items-center rounded-lg border border-gray-200 bg-gray-100/80 p-0.5 text-xs dark:border-white/10 dark:bg-white/[0.05]"
+          role="tablist"
+          aria-label="私网管理页签"
+        >
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'nodes'"
+            class="inline-flex h-8 items-center gap-1.5 rounded-md px-3 font-semibold transition-colors"
+            :class="activeTab === 'nodes'
+              ? 'bg-white text-gray-950 shadow-sm dark:bg-[#203a34] dark:text-[#8ce7ce]'
+              : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'"
+            @click="activeTab = 'nodes'"
+          >
+            <span>Headscale 节点</span>
+            <span class="opacity-75">{{ overlayNodes.length }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'identities'"
+            class="inline-flex h-8 items-center gap-1.5 rounded-md px-3 font-semibold transition-colors"
+            :class="activeTab === 'identities'
+              ? 'bg-white text-gray-950 shadow-sm dark:bg-[#203a34] dark:text-[#8ce7ce]'
+              : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'"
+            @click="activeTab = 'identities'"
+          >
+            <span>已绑定身份</span>
+            <span class="opacity-75">{{ identities.length }}</span>
+          </button>
+        </div>
 
-.glass-input-dark {
-  background: rgba(255, 255, 255, 0.05) !important;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-}
+        <button
+          type="button"
+          :disabled="loading"
+          class="ui-button !min-h-0 h-9 px-3 text-xs"
+          @click="refreshAll"
+        >
+          <RefreshOutline class="h-4 w-4" :class="loading ? 'animate-spin' : ''" />手动同步
+        </button>
+      </template>
+    </ConsolePageHeader>
 
-.glass-input-dark:focus {
-  background: rgba(255, 255, 255, 0.1) !important;
-  border-color: rgba(59, 130, 246, 0.5) !important;
-}
+    <main class="mx-auto flex w-full max-w-[1520px] flex-1 flex-col gap-4 px-4 py-4 sm:px-5 xl:min-h-0 xl:overflow-hidden">
+      <div
+        v-if="errorMessage"
+        role="alert"
+        class="flex shrink-0 items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+      >
+        <span class="flex min-w-0 items-center gap-2">
+          <WarningOutline class="h-4 w-4 shrink-0" />
+          <span class="truncate">{{ errorMessage }}</span>
+        </span>
+        <button type="button" class="ui-icon-button h-7 w-7" aria-label="关闭提示" @click="errorMessage = ''">
+          <CloseOutline class="h-3.5 w-3.5" />
+        </button>
+      </div>
 
-.glass-input-light {
-  background: rgba(255, 255, 255, 0.6) !important;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(0, 0, 0, 0.1) !important;
-}
+      <!-- Unified 4-StatCard KPI Row -->
+      <section class="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4" aria-label="私网总览">
+        <StatCard
+          title="Overlay 控制面"
+          :value="overlayHealth?.status || '未知'"
+          icon="cloud_done"
+          :subtitle="`Provider：${overlayHealth?.provider || 'headscale'}`"
+        />
+        <StatCard
+          title="私网注册节点"
+          :value="overlayNodes.length"
+          icon="server"
+          :subtitle="`在线 ${onlineOverlayCount} · 离线 ${offlineOverlayCount}`"
+        />
+        <StatCard
+          title="权威绑定身份"
+          :value="boundIdentityCount"
+          icon="shield"
+          :subtitle="`总记录 ${identities.length} · 已撤销 ${revokedIdentityCount}`"
+        />
+        <StatCard
+          title="数据面信任边界"
+          value="WireGuard"
+          icon="verified"
+          subtitle="撤销后立即阻断新令牌签发"
+        />
+      </section>
 
-.glass-input-light:focus {
-  background: rgba(255, 255, 255, 0.85) !important;
-  border-color: rgba(59, 130, 246, 0.5) !important;
-}
+      <!-- TAB 1: Headscale Overlay Nodes -->
+      <section
+        v-if="activeTab === 'nodes'"
+        class="ui-panel flex max-h-[560px] min-h-[340px] flex-1 flex-col overflow-hidden xl:max-h-none xl:min-h-0"
+        aria-labelledby="overlay-nodes-title"
+      >
+        <div class="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-4 py-2 dark:border-white/10">
+          <div>
+            <h2 id="overlay-nodes-title" class="text-sm font-semibold leading-5 text-gray-950 dark:text-white">Headscale 私网节点</h2>
+            <p class="mt-0.5 text-xs leading-4 text-gray-500 dark:text-gray-400">
+              匹配 {{ filteredOverlayNodes.length }} / 共 {{ overlayNodes.length }} 台私网设备
+            </p>
+          </div>
+          <div class="inline-flex rounded-md border border-gray-200 bg-gray-50 p-0.5 text-xs dark:border-white/10 dark:bg-white/[0.04]" role="tablist">
+            <button
+              v-for="tab in NODE_TABS"
+              :key="tab.key"
+              type="button"
+              role="tab"
+              :aria-selected="nodeStateFilter === tab.key"
+              class="rounded px-2.5 py-1 font-semibold transition-colors"
+              :class="nodeStateFilter === tab.key
+                ? 'bg-white text-gray-950 shadow-sm dark:bg-[#26322f] dark:text-white'
+                : 'text-gray-500 hover:text-gray-800 dark:text-gray-400'"
+              @click="nodeStateFilter = tab.key"
+            >
+              {{ tab.label }} <span class="opacity-70">{{ nodeTabCounts[tab.key] }}</span>
+            </button>
+          </div>
+        </div>
 
-.glass-btn-dark {
-  background: rgba(255, 255, 255, 0.08) !important;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-}
+        <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-100 px-4 py-2.5 dark:border-white/[0.06]">
+          <div class="relative">
+            <SearchOutline class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+            <input
+              v-model="nodeSearch"
+              class="ui-input !min-h-0 h-8 w-60 pl-8 pr-7 text-xs"
+              placeholder="搜索节点名 / 私网 IP / 标签"
+              aria-label="搜索私网节点"
+            />
+            <button
+              v-if="nodeSearch"
+              type="button"
+              class="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/10"
+              aria-label="清空搜索"
+              @click="nodeSearch = ''"
+            >
+              <CloseOutline class="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <button v-if="hasNodeFilters" type="button" class="ui-button !min-h-0 h-8 px-2.5 text-xs" @click="resetNodeFilters">
+            清空筛选
+          </button>
+        </div>
 
-.glass-btn-dark:hover {
-  background: rgba(255, 255, 255, 0.12) !important;
-  border-color: rgba(255, 255, 255, 0.2) !important;
-}
+        <div v-if="loading && !initialLoaded" class="flex flex-1 items-center justify-center py-12 text-xs text-gray-500">正在同步 Headscale 节点…</div>
+        <div v-else-if="!pagedOverlayNodes.length" class="flex flex-1 flex-col items-center justify-center px-4 py-12 text-center">
+          <ShieldCheckmarkOutline class="h-7 w-7 text-gray-400" />
+          <p class="mt-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+            {{ overlayNodes.length ? '当前筛选条件下暂无私网节点' : '暂无 Overlay 私网节点数据' }}
+          </p>
+          <p class="mt-1 max-w-sm text-xs text-gray-500 dark:text-gray-400">
+            {{ overlayNodes.length ? '可切换在线状态标签或清空关键词筛选。' : '节点执行一键接入命令并连入 Headscale 后将自动显示在此。' }}
+          </p>
+          <button v-if="hasNodeFilters" type="button" class="ui-button mt-3 min-h-8 px-3 text-xs" @click="resetNodeFilters">清空筛选</button>
+        </div>
+        <div v-else class="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
+          <table class="w-full min-w-[680px] text-left text-xs">
+            <thead class="ui-table-head sticky top-0 z-10 bg-gray-50 dark:bg-[#192220]">
+              <tr>
+                <th class="px-4 py-2.5">ID</th>
+                <th class="px-3 py-2.5">设备名称</th>
+                <th class="px-3 py-2.5">私网 IP 地址</th>
+                <th class="px-3 py-2.5">状态</th>
+                <th class="px-4 py-2.5">ACL 标签</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 dark:divide-white/[0.06]">
+              <tr v-for="node in pagedOverlayNodes" :key="node.id || node.name" class="h-14 whitespace-nowrap hover:bg-gray-50 dark:hover:bg-white/[0.025]">
+                <td class="px-4 text-gray-600 dark:text-gray-300">{{ node.id || '—' }}</td>
+                <td class="px-3 text-[13px] font-medium text-gray-950 dark:text-white">{{ node.given_name || node.name }}</td>
+                <td class="px-3 text-gray-700 dark:text-gray-200">{{ (node.ip_addresses || []).join(', ') || '—' }}</td>
+                <td class="px-3">
+                  <span
+                    class="ui-status"
+                    :class="node.online
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
+                      : 'border-gray-200 bg-gray-100 text-gray-600 dark:border-white/15 dark:bg-white/[0.05] dark:text-gray-400'"
+                  >
+                    {{ node.online ? '在线' : '离线' }}
+                  </span>
+                </td>
+                <td class="max-w-xs truncate px-4 text-gray-500 dark:text-gray-400">{{ (node.tags || []).join(', ') || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-/* 动画 */
-@keyframes slideUp {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+        <PaginationBar
+          :total="filteredOverlayNodes.length"
+          :page="nodePage"
+          :page-size="nodePageSize"
+          :page-sizes="PAGE_SIZES"
+          @update:page="nodePage = $event"
+          @update:page-size="nodePageSize = $event; nodePage = 1"
+        />
+      </section>
 
-.animate-slide-up {
-  animation: slideUp 0.3s ease-out;
-}
+      <!-- TAB 2: Bound Network Identities -->
+      <section
+        v-else
+        class="ui-panel flex max-h-[560px] min-h-[340px] flex-1 flex-col overflow-hidden xl:max-h-none xl:min-h-0"
+        aria-labelledby="identities-title"
+      >
+        <div class="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-4 py-2 dark:border-white/10">
+          <div>
+            <h2 id="identities-title" class="text-sm font-semibold leading-5 text-gray-950 dark:text-white">已绑定网络身份</h2>
+            <p class="mt-0.5 text-xs leading-4 text-gray-500 dark:text-gray-400">
+              匹配 {{ filteredIdentities.length }} / 共 {{ identities.length }} 条控制面权威身份记录
+            </p>
+          </div>
+          <div class="inline-flex rounded-md border border-gray-200 bg-gray-50 p-0.5 text-xs dark:border-white/10 dark:bg-white/[0.04]" role="tablist">
+            <button
+              v-for="tab in IDENTITY_TABS"
+              :key="tab.key"
+              type="button"
+              role="tab"
+              :aria-selected="identityStateFilter === tab.key"
+              class="rounded px-2.5 py-1 font-semibold transition-colors"
+              :class="identityStateFilter === tab.key
+                ? 'bg-white text-gray-950 shadow-sm dark:bg-[#26322f] dark:text-white'
+                : 'text-gray-500 hover:text-gray-800 dark:text-gray-400'"
+              @click="identityStateFilter = tab.key"
+            >
+              {{ tab.label }} <span class="opacity-70">{{ identityTabCounts[tab.key] }}</span>
+            </button>
+          </div>
+        </div>
 
-@keyframes glowPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.6; }
-}
+        <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-100 px-4 py-2.5 dark:border-white/[0.06]">
+          <div class="relative">
+            <SearchOutline class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+            <input
+              v-model="identitySearch"
+              class="ui-input !min-h-0 h-8 w-60 pl-8 pr-7 text-xs"
+              placeholder="搜索节点 ID / Provider 节点 / 地址"
+              aria-label="搜索网络身份"
+            />
+            <button
+              v-if="identitySearch"
+              type="button"
+              class="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/10"
+              aria-label="清空搜索"
+              @click="identitySearch = ''"
+            >
+              <CloseOutline class="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <button v-if="hasIdentityFilters" type="button" class="ui-button !min-h-0 h-8 px-2.5 text-xs" @click="resetIdentityFilters">
+            清空筛选
+          </button>
+        </div>
 
-.animate-glow-pulse {
-  animation: glowPulse 2s ease-in-out infinite;
-}
-</style>
+        <div v-if="loading && !initialLoaded" class="flex flex-1 items-center justify-center py-12 text-xs text-gray-500">正在加载网络身份…</div>
+        <div v-else-if="!pagedIdentities.length" class="flex flex-1 flex-col items-center justify-center px-4 py-12 text-center">
+          <ShieldCheckmarkOutline class="h-7 w-7 text-gray-400" />
+          <p class="mt-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+            {{ identities.length ? '当前筛选条件下暂无匹配身份' : '暂无绑定的网络身份' }}
+          </p>
+          <p class="mt-1 max-w-sm text-xs text-gray-500 dark:text-gray-400">
+            节点完成私网身份核验并与控制面绑定后，将显示权威绑定关系。
+          </p>
+          <button v-if="hasIdentityFilters" type="button" class="ui-button mt-3 min-h-8 px-3 text-xs" @click="resetIdentityFilters">清空筛选</button>
+        </div>
+        <div v-else class="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
+          <table class="w-full min-w-[680px] text-left text-xs">
+            <thead class="ui-table-head sticky top-0 z-10 bg-gray-50 dark:bg-[#192220]">
+              <tr>
+                <th class="px-4 py-2.5">节点 ID</th>
+                <th class="px-3 py-2.5">Provider 节点</th>
+                <th class="px-3 py-2.5">分配地址</th>
+                <th class="px-3 py-2.5">状态</th>
+                <th class="px-4 py-2.5 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 dark:divide-white/[0.06]">
+              <tr v-for="item in pagedIdentities" :key="item.identity_id" class="h-14 whitespace-nowrap hover:bg-gray-50 dark:hover:bg-white/[0.025]">
+                <td class="px-4 text-[13px] font-medium text-gray-950 dark:text-white">{{ item.node_id }}</td>
+                <td class="px-3 text-gray-600 dark:text-gray-300">{{ item.provider }}:{{ item.provider_node_id }}</td>
+                <td class="px-3 text-gray-600 dark:text-gray-300">{{ (item.addresses || []).join(', ') || '—' }}</td>
+                <td class="px-3">
+                  <span
+                    class="ui-status"
+                    :class="item.state === 'bound'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
+                      : 'border-gray-200 bg-gray-100 text-gray-600 dark:border-white/15 dark:bg-white/[0.05] dark:text-gray-400'"
+                  >
+                    {{ item.state === 'bound' ? '已绑定' : item.state }}
+                  </span>
+                </td>
+                <td class="px-4 text-right">
+                  <button
+                    v-if="item.state === 'bound'"
+                    type="button"
+                    class="ui-button !min-h-0 h-8 px-2.5 text-xs text-red-600 dark:text-red-300"
+                    :disabled="Boolean(revokingId)"
+                    @click="revokeTarget = item"
+                  >
+                    {{ revokingId === item.identity_id ? '撤销中…' : '撤销绑定' }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <PaginationBar
+          :total="filteredIdentities.length"
+          :page="identityPage"
+          :page-size="identityPageSize"
+          :page-sizes="PAGE_SIZES"
+          @update:page="identityPage = $event"
+          @update:page-size="identityPageSize = $event; identityPage = 1"
+        />
+      </section>
+    </main>
+
+    <ConfirmDialog
+      v-if="revokeTarget"
+      title="确认撤销私网身份绑定？"
+      :message="`撤销节点“${revokeTarget.node_id}”的网络身份后，该节点将无法继续获取新的跨节点传输授权。`"
+      :confirm-text="revokingId ? '撤销中…' : '确认撤销'"
+      type="danger"
+      @confirm="confirmRevoke"
+      @cancel="revokeTarget = null"
+    />
+
+    <div
+      v-if="toast"
+      role="status"
+      class="fixed bottom-20 right-6 z-[85] flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-3.5 py-2.5 text-xs font-medium text-emerald-700 shadow-lg dark:border-emerald-500/30 dark:bg-[#151d1b] dark:text-emerald-300"
+    >
+      <CheckmarkCircleOutline class="h-4 w-4 shrink-0" />
+      <span>{{ toast.message }}</span>
+      <button type="button" class="ml-1 opacity-60 hover:opacity-100" aria-label="关闭通知" @click="toast = null">
+        <CloseOutline class="h-3.5 w-3.5" />
+      </button>
+    </div>
+  </div>
+</template>

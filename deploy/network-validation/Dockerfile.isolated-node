@@ -1,0 +1,16 @@
+FROM debian:bookworm-slim@sha256:60eac759739651111db372c07be67863818726f754804b8707c90979bda511df
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates \
+        iproute2 \
+        iptables \
+        python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system vpsaggregation-data \
+    && useradd --system --gid vpsaggregation-data \
+        --home-dir /state --no-create-home --shell /usr/sbin/nologin \
+        vpsaggregation-data
+
+LABEL org.opencontainers.image.title="VPSAggregation isolated WireGuard verifier" \
+      org.opencontainers.image.description="Disposable local-only Headscale data-path test node"

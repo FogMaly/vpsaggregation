@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="zh-CN" data-palette="vibe">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>任务与路由看板 · 3 套重设计方案（Vibe42 稳定版）</title>
+<style>
+  :root, [data-palette="vibe"] {
+    --outer:#0c0c0c; --chrome:#111111; --stage:#161616; --card:#1c1c1c; --hover:#232323; --input:#121212;
+    --border:rgba(255,255,255,.075); --border2:rgba(255,255,255,.14);
+    --text:#ededed; --sec:#a3a3a3; --muted:#707070;
+    --pill:#ededed; --pillfg:#111; --soft:rgba(255,255,255,.07);
+    --ok:#34c759; --oks:rgba(52,199,89,.12); --warn:#d4a24c; --warns:rgba(212,162,76,.14);
+    --err:#e06c65; --errs:rgba(224,108,101,.13); --info:#7ab8f5; --infos:rgba(122,184,245,.12);
+  }
+  [data-palette="paper"] {
+    --outer:#e7e8eb; --chrome:#eff0f3; --stage:#f8f9fa; --card:#fff; --hover:#f3f4f6; --input:#fff;
+    --border:rgba(17,24,39,.09); --border2:rgba(17,24,39,.18);
+    --text:#111; --sec:#52525b; --muted:#71717a;
+    --pill:#141414; --pillfg:#fff; --soft:rgba(17,24,39,.06);
+    --ok:#16a34a; --oks:rgba(22,163,74,.1); --warn:#b45309; --warns:rgba(180,83,9,.1);
+    --err:#dc2626; --errs:rgba(220,38,38,.1); --info:#2563eb; --infos:rgba(37,99,235,.1);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--outer);color:var(--text);
+    font-family:Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-size:13px;
+    font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+  .mono{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace}
+  ::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:var(--border2);border-radius:99px}
+  button{font:inherit;color:inherit}
+
+  /* studio bar */
+  .bar{height:48px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 14px;background:var(--chrome);border-bottom:1px solid var(--border)}
+  .seg{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--outer);border:1px solid var(--border)}
+  .seg button{border:0;background:transparent;color:var(--sec);font-size:12px;font-weight:600;padding:5px 12px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .seg button.on{background:var(--pill);color:var(--pillfg)}
+  .btn{height:28px;padding:0 11px;border-radius:999px;border:1px solid var(--border2);background:var(--card);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+  .btn:hover{background:var(--hover)}
+  .btn.primary{background:var(--pill);color:var(--pillfg);border-color:var(--pill)}
+
+  /* page frame — grounded, fixed viewport */
+  .vp{height:calc(100vh - 48px);padding:10px;display:flex}
+  .stage{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--stage);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+  .head{height:56px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 18px;border-bottom:1px solid var(--border)}
+  .title{font-size:15px;font-weight:700;letter-spacing:-.01em}
+  .sub{font-size:11px;color:var(--muted);margin-top:2px}
+  /* fixed-width live indicator: never changes width -> no header shift */
+  .live{width:168px;height:26px;display:inline-flex;align-items:center;gap:7px;padding:0 10px;border-radius:999px;border:1px solid var(--border);font-size:11px;color:var(--sec);white-space:nowrap;overflow:hidden}
+  .dot{width:7px;height:7px;border-radius:99px;flex-shrink:0;display:inline-block}
+  .ok{background:var(--ok)}.warn{background:var(--warn)}.err{background:var(--err)}.idle{background:var(--muted)}
+  .body{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px;padding:14px 18px;overflow:hidden}
+  .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;flex-shrink:0}
+  .kpi{height:78px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px}
+  .kpi .l{font-size:11px;color:var(--muted);font-weight:600}
+  .kpi .v{font-size:21px;font-weight:700;margin-top:5px;letter-spacing:-.02em}
+  .kpi .s{font-size:11px;color:var(--sec);margin-top:2px}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+  .phead{height:42px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 14px;border-bottom:1px solid var(--border)}
+  .scroll{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable}
+  .pill{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;background:var(--soft);color:var(--sec)}
+  .p-ok{background:var(--oks);color:var(--ok)}.p-warn{background:var(--warns);color:var(--warn)}
+  .p-err{background:var(--errs);color:var(--err)}.p-info{background:var(--infos);color:var(--info)}
+  .track{height:4px;border-radius:99px;background:var(--soft);overflow:hidden}
+  .fill{height:100%;border-radius:99px;background:var(--pill);transition:width .6s ease}
+  .fill.done{background:var(--ok)}.fill.bad{background:var(--err)}
+  /* in-place update highlight: background only, never size */
+  @keyframes flash{0%{background:var(--infos)}100%{background:transparent}}
+  .flash{animation:flash 1.2s ease-out}
+
+  /* A: grounded table + side drawer */
+  table{width:100%;border-collapse:collapse;table-layout:fixed}
+  th{height:36px;text-align:left;padding:0 10px;font-size:11px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--card);z-index:1}
+  td{height:52px;padding:0 10px;border-bottom:1px solid var(--border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  tbody tr{cursor:pointer}tbody tr:hover td{background:var(--hover)}
+  tbody tr.sel td{background:var(--hover)}
+  .a-grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 460px;gap:12px}
+
+  /* B: swimlanes */
+  .lanes{flex:1;min-height:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+  .lane{background:var(--chrome);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;min-height:0}
+  .lane-h{height:40px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border);font-size:12px;font-weight:700}
+  .lane-b{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:8px;display:flex;flex-direction:column;gap:8px}
+  .tcard{height:104px;flex-shrink:0;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 11px;cursor:pointer;display:flex;flex-direction:column;justify-content:space-between}
+  .tcard:hover{border-color:var(--border2)}
+
+  /* C: route topology */
+  .c-grid{flex:1;min-height:0;display:grid;grid-template-columns:300px minmax(0,1fr) 280px;gap:12px}
+  .trow{height:62px;padding:10px 12px;border-bottom:1px solid var(--border);cursor:pointer;display:flex;flex-direction:column;justify-content:center;gap:6px}
+  .trow.sel{background:var(--hover)}
+  .topo{display:grid;grid-template-columns:1fr 70px 180px;align-items:center;gap:0;padding:18px}
+  .prov{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--stage);margin-bottom:8px}
+  .sink{height:120px;border:1px solid var(--border2);border-radius:12px;background:var(--stage);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+  .chunks{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:3px}
+  .chunk{height:10px;border-radius:2px}
+  .ev{height:54px;padding:8px 12px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;justify-content:center;gap:3px}
+
+  /* drawer content */
+  .kv{display:grid;grid-template-columns:84px 1fr;row-gap:9px;font-size:12px}
+  .kv dt{color:var(--muted)}.kv dd{margin:0}
+  .acts{display:flex;gap:6px;flex-wrap:wrap}
+  .hint{font-size:11px;color:var(--muted);line-height:1.6}
+  .rules{position:fixed;right:18px;bottom:18px;width:340px;background:var(--card);border:1px solid var(--border2);border-radius:12px;padding:12px 14px;font-size:11px;color:var(--sec);line-height:1.7;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+  .rules b{color:var(--text)}
+  .rules-x{position:absolute;top:8px;right:8px;width:22px;height:22px;border:0;border-radius:99px;background:var(--soft);color:var(--sec);cursor:pointer;line-height:22px;padding:0}
+  .hidden{display:none!important}
+
+  /* ===== LED strip progress =====
+     thin continuous light tubes, one tube per node segment.
+     .ib  = one byte-range segment owned by one node (width = share of file)
+     .ibf = the lit part = how much this node has received
+     receiving segments glow; finished ones stay lit but steady; colours belong to the NODE */
+  :root,[data-palette="vibe"]{--glow:70%;--glow2:28%;--head:#fff;--unlit:20%;--holdop:.4}
+  [data-palette="paper"]{--glow:40%;--glow2:0%;--head:#fff;--unlit:34%;--holdop:.6}
+  .idm{display:flex;align-items:center;gap:4px;width:100%}
+  .idm.lg{gap:5px}
+  /* 12px invisible hit area around a 3-4px strip so hovering is easy */
+  .ib{position:relative;align-self:stretch;min-width:6px;margin:-6px 0;padding:6px 0;cursor:default}
+  .ib::before{content:"";position:absolute;left:0;right:0;top:6px;bottom:6px;border-radius:99px;
+      background:color-mix(in srgb,var(--c) var(--unlit),transparent)}
+  .ibf{position:absolute;left:0;top:6px;bottom:6px;border-radius:99px;transition:width .6s cubic-bezier(.22,1,.36,1)}
+  .ibf::before{content:"";position:absolute;inset:0;border-radius:99px;background:var(--c)}
+  /* glow only while actively receiving */
+  .ib.rx .ibf{box-shadow:0 0 6px color-mix(in srgb,var(--c) var(--glow),transparent),0 0 14px color-mix(in srgb,var(--c) var(--glow2),transparent)}
+  /* hot leading end of the tube (static gradient, no blinking) */
+  .ib.rx .ibf::after{content:"";position:absolute;right:0;top:0;bottom:0;width:min(14px,45%);border-radius:99px;
+      background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--head) 85%,var(--c)))}
+  .ib.hold .ibf{opacity:var(--holdop)}
+  .ib.bad::before{background:color-mix(in srgb,var(--err) 40%,transparent)}
+  .ib.bad .ibf::after{content:"";position:absolute;right:0;top:0;bottom:0;width:min(14px,45%);border-radius:99px;background:linear-gradient(90deg,transparent,var(--err));box-shadow:0 0 8px color-mix(in srgb,var(--err) 60%,transparent)}
+  .ib:hover .ibf::before,.ib:hover::before{filter:brightness(1.35)}
+  .idm.empty .ib{flex:1}
+  .idm.empty .ib::before{background:var(--border2)}
+  /* hover tooltip for a segment */
+  .ibtip{position:fixed;z-index:50;pointer-events:none;min-width:200px;padding:9px 12px;border-radius:10px;
+         background:var(--card);border:1px solid var(--border2);box-shadow:0 14px 36px rgba(0,0,0,.45);
+         font-size:11px;color:var(--sec);opacity:0;transform:translateX(-50%)}
+  .ibtip.on{opacity:1}
+  .ibtip .h{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:var(--text);margin-bottom:6px}
+  .ibtip .r{display:flex;justify-content:space-between;gap:14px;line-height:1.7}
+  .ibtip .r b{font-weight:600;color:var(--text)}
+  .conn{width:100%;border-collapse:collapse;table-layout:auto;font-size:11px}
+  .conn td,.conn th{height:30px;padding:0 5px;border-bottom:1px solid var(--border);white-space:nowrap;position:static;background:transparent}
+  .conn td:first-child,.conn th:first-child{padding-left:0}.conn td:last-child,.conn th:last-child{padding-right:0;text-align:right}
+  .conn .r{text-align:right}
+  .conn th{font-weight:600;color:var(--muted);text-align:left}
+  .sw{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div style="display:flex;align-items:center;gap:10px">
+    <strong>任务与路由 · 重设计方案</strong>
+    <span class="pill mono">/routes</span>
+  </div>
+  <div class="seg" id="schemeSeg">
+    <button class="on" data-s="A">方案 A · 稳定表格 + 侧抽屉</button>
+    <button data-s="B">方案 B · 状态泳道看板</button>
+    <button data-s="C">方案 C · 路由拓扑 + 事件流</button>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <div class="seg" id="palSeg">
+      <button class="on" data-p="vibe">柔炭</button><button data-p="paper">浅灰</button>
+    </div>
+    <button class="btn" id="simBtn">模拟后台推送</button>
+    <button class="btn" id="autoBtn" style="width:112px">自动推送：关</button>
+    <button class="btn" id="rulesBtn">防飘规则</button>
+  </div>
+</header>
+<div class="vp"><main class="stage" id="stage"></main></div>
+
+<div class="rules hidden" id="rules">
+  <button class="rules-x" id="rulesX" aria-label="关闭">×</button>
+  <b>本页防“画面飘”规则（3 套方案通用）</b><br>
+  1. 页面锁 <b>100vh 固定视口</b>，只在面板内部滚动，并开 <span class="mono">scrollbar-gutter: stable</span>，滚动条出现不再挤宽度。<br>
+  2. 所有行 / 卡片 / KPI <b>固定高度</b>，数字统一 <b>等宽 tabular-nums</b>，数值变化不换行不跳宽。<br>
+  3. 顶部实时状态做成 <b>固定宽度指示器</b>，“连接中 / 已连接 / 休眠”切换不再推动标题栏。<br>
+  4. 去掉所有 <b>animate-pulse 闪烁</b>与插入式提示条；通知改为右下角浮层，不顶开内容。<br>
+  5. SSE 推送只做 <b>原地更新</b>：进度条平滑过渡 + 行背景淡闪 1 次，不重排、不整表刷新、不出现“加载中”替换。<br>
+  6. 详情改为 <b>右侧固定栏 / 抽屉</b>，不再弹出遮罩大弹窗。
+</div>
+
+<script>
+const TASKS = [
+  {id:'req_7f3a91c2', file:'nas-media-archive-202611.tar.zst', size:'6.40 GB', consumer:'nas-home-01', pool:'L1–L3 精品池', status:'running', pct:62, speed:'98.4 MB/s', providers:[['SG-Relay-03',41],['HK-Edge-01',34],['BWG-LA-DC6-GIA',25]], ev:'plan_claimed', at:'21:20:14'},
+  {id:'req_b21d05e8', file:'4k-project-footage-pack.mkv', size:'14.2 GB', consumer:'cold-backup-02', pool:'L1–L4 全开', status:'running', pct:28, speed:'142.1 MB/s', providers:[['HK-Edge-01',28],['SG-Relay-03',24],['JP-Tokyo-02',20],['BWG-LA-DC6-GIA',16],['BWG-HK-CN2-GIA',12]], ev:'plan_created', at:'21:18:02'},
+  {id:'req_0c9e4417', file:'daily-incremental-sync.bin', size:'680 MB', consumer:'nas-home-01', pool:'L1 常规池', status:'pending', pct:0, speed:'—', providers:[], ev:'request_created', at:'21:21:30'},
+  {id:'req_5a6f2b90', file:'vm-snapshot-weekly.qcow2', size:'3.10 GB', consumer:'hk-backup-03', pool:'L1–L2 优选池', status:'paused', pct:47, speed:'—', providers:[['JP-Tokyo-02',55],['HK-Edge-01',45]], ev:'plan_pause', at:'21:12:40'},
+  {id:'req_9d13c7aa', file:'docker-images-mirror.tar', size:'2.10 GB', consumer:'hk-backup-03', pool:'L1–L2 优选池', status:'completed', pct:100, speed:'—', providers:[['HK-Edge-01',60],['JP-Tokyo-02',40]], ev:'plan_reported', at:'21:04:55'},
+  {id:'req_e44b8f01', file:'db-dump-2026-11-25.sql.gz', size:'1.20 GB', consumer:'nas-home-01', pool:'L1 常规池', status:'failed', pct:73, speed:'—', providers:[['SG-Relay-03',100]], ev:'transfer_failed · hash_mismatch', at:'20:58:11'},
+];
+const LABEL = {running:'传输中',pending:'待规划',paused:'已暂停',completed:'已完成',failed:'失败',cancelled:'已取消'};
+const PCLS = {running:'p-info',pending:'',paused:'p-warn',completed:'p-ok',failed:'p-err',cancelled:''};
+/* Node color is a property of the NODE, not of the task:
+   the same node always gets the same color on every task, row, card and chart. */
+/* Harmonised, low-glare node palette (matched luminance). Index is fixed per node. */
+const NODE_SLOT = { 'HK-Edge-01':0, 'SG-Relay-03':1, 'JP-Tokyo-02':2, 'BWG-LA-DC6-GIA':3, 'BWG-HK-CN2-GIA':4 };
+const NODE_PALETTE = {
+  vibe:  ['#6f9fe0','#5cb593','#d5a35e','#9d8ce0','#d77f9a','#52b2b6','#cc8b62','#8e99aa'],
+  paper: ['#3d74c4','#2e8f6b','#b07a2c','#7660c4','#bd5272','#2a8a90','#ad6638','#636d7c'],
+};
+function nodeColor(name){
+  const pal = NODE_PALETTE[document.documentElement.dataset.palette] || NODE_PALETTE.vibe;
+  let i = NODE_SLOT[name];
+  if (i === undefined) { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; i = h % pal.length; }
+  return pal[i];
+}
+function parseGB(size){ const [v,u]=size.split(' '); return parseFloat(v)*(u==='MB'?1/1024:1); }
+function recalc(t){
+  if(!t.segs.length) return;
+  const tot=t.segs.reduce((a,s)=>a+s.share,0);
+  t.pct=Math.round(t.segs.reduce((a,s)=>a+s.share*s.done,0)/tot);
+}
+TASKS.forEach(t=>{
+  const offs=[14,-9,6,-16,10];
+  t.segs=t.providers.map(([n,share],i)=>({n,share,done:t.status==='completed'?100:Math.max(0,Math.min(100,t.pct+offs[i%5]))}));
+  if(t.status==='failed'&&t.segs[0]) t.segs[0].err=true;
+  t.base = parseFloat(t.speed) || 60 + (t.id.charCodeAt(5) % 40);   // nominal aggregate speed when running
+  recalc(t);
+});
+/* speed is derived from state: only running tasks move data */
+function syncSpeed(t){ t.speed = t.status==='running' && t.segs.length ? t.base.toFixed(1)+' MB/s' : '—'; }
+TASKS.forEach(syncSpeed);
+const nowHMS = ()=>new Date().toTimeString().slice(0,8);
+let syncAt = '21:22:43', filterA = 'all';
+function idmBar(t,h=8){
+  const lg = h>=14;                           // LED strip: 3px in lists, 4px in detail views
+  const cls = `idm${lg?' lg':''}`;
+  if(!t.segs.length) return `<div class="${cls} empty" style="height:${lg?4:3}px"><div class="ib"></div></div>`;
+  const gb=parseGB(t.size), tot=t.segs.reduce((a,s)=>a+s.share,0), sp=parseFloat(t.speed)||0;
+  let off=0;
+  return `<div class="${cls}" style="height:${lg?4:3}px">${t.segs.map((s,i)=>{
+    const len=gb*s.share/tot, start=off; off+=len;
+    const live = t.status==='running' && !s.err && s.done<100;
+    const st = s.err?'bad':(t.status==='paused'||t.status==='cancelled')&&s.done<100?'hold':live?'rx':'';
+    const state = s.err?'出错':s.done>=100?'完成':t.status==='cancelled'?'已取消':t.status==='paused'?'暂停':live?'接收中':'等待';
+    const speed = live?(sp*s.share/tot).toFixed(1)+' MB/s':'—';
+    return `<div class="ib ${st}" style="flex:${s.share};--c:${nodeColor(s.n)}"
+      data-tip="${s.n}|${start.toFixed(2)}–${off.toFixed(2)} GB|${(len*s.done/100).toFixed(2)} / ${len.toFixed(2)} GB|${s.done}%|${speed}|${state}"><div class="ibf" style="width:${s.done}%"></div></div>`;
+  }).join('')}</div>`;
+}
+function connTable(t){
+  if(!t.segs.length) return '<div class="hint">尚未生成计划，等待调度器分配节点分块。</div>';
+  const gb=parseGB(t.size), tot=t.segs.reduce((a,s)=>a+s.share,0), sp=parseFloat(t.speed)||0;
+  let off=0;
+  const rows=t.segs.map((s,i)=>{
+    const len=gb*s.share/tot, start=off; off+=len;
+    const st=s.err?'<span style="color:var(--err)">出错</span>':s.done>=100?'<span style="color:var(--ok)">完成</span>':t.status==='cancelled'?'取消':t.status==='paused'?'暂停':t.status==='running'?'接收中':'等待';
+    const segSp=t.status==='running'&&s.done<100&&!s.err?(sp*s.share/tot).toFixed(1):'—';
+    return `<tr><td><span class="sw" style="background:${nodeColor(s.n)}"></span> ${s.n}</td>
+      <td class="mono">${start.toFixed(2)}–${off.toFixed(2)}</td>
+      <td class="mono r">${(len*s.done/100).toFixed(2)}/${len.toFixed(2)}</td>
+      <td class="mono r">${s.done}%</td><td class="mono r">${segSp}</td><td>${st}</td></tr>`;
+  }).join('');
+  return `<table class="conn">
+    <thead><tr><th>节点</th><th>区间 GB</th><th class="r">已收 GB</th><th class="r">进度</th><th class="r">MB/s</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+let scheme='A', sel=TASKS[0].id, flashId=null;
+const events = TASKS.map(t=>({kind:t.ev,id:t.id,at:t.at})).sort((a,b)=>a.at<b.at?1:-1);
+
+const $ = s=>document.querySelector(s);
+const task = id=>TASKS.find(t=>t.id===id);
+const fillCls = t=>t.status==='completed'?'done':t.status==='failed'?'bad':'';
+
+function head(){
+  const run = TASKS.filter(t=>t.status==='running').length;
+  return `<div class="head">
+    <div><div class="title">任务与路由看板</div><div class="sub">实时监控 · 仅状态变更推送 · 保留暂停 / 恢复 / 取消 / 重试</div></div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <span class="live"><span class="dot ok"></span>实时推送 · 已连接</span>
+      <span class="pill mono" style="width:120px;justify-content:center">同步 ${syncAt}</span>
+      <button class="btn" data-sync="1">手动同步</button>
+    </div></div>`;
+}
+function kpis(){
+  const c = s=>TASKS.filter(t=>t.status===s).length;
+  const thr = TASKS.reduce((a,t)=>a+(parseFloat(t.speed)||0),0);
+  const cum = 40 + TASKS.reduce((a,t)=>a+parseGB(t.size)*t.pct/100,0);
+  return `<div class="kpis">
+    <div class="kpi"><div class="l">传输请求</div><div class="v">${TASKS.length}</div><div class="s">待规划 ${c('pending')} · 完成 ${c('completed')}</div></div>
+    <div class="kpi"><div class="l">活跃计划</div><div class="v">${c('running')+c('paused')}</div><div class="s">运行 ${c('running')} · 暂停 ${c('paused')} · 失败 ${c('failed')}${c('cancelled')?' · 取消 '+c('cancelled'):''}</div></div>
+    <div class="kpi"><div class="l">传输成功率</div><div class="v">83%</div><div class="s">近 24 小时</div></div>
+    <div class="kpi"><div class="l">实时聚合吞吐</div><div class="v mono" style="color:${thr>0?'var(--ok)':'var(--muted)'}">${thr.toFixed(1)} MB/s</div><div class="s">累计 ${cum.toFixed(1)} GB</div></div>
+  </div>`;
+}
+function actions(t){
+  const b=[];
+  if(t.status==='running') b.push('<button class="btn" data-act="pause">暂停</button>');
+  if(t.status==='paused') b.push('<button class="btn primary" data-act="resume">恢复</button>');
+  if(t.status==='failed') b.push('<button class="btn primary" data-act="retry">重试</button>');
+  if(!['completed','failed','cancelled'].includes(t.status)) b.push('<button class="btn" style="color:var(--err)" data-act="cancel">取消</button>');
+  return `<div class="acts">${b.join('')}</div>`;
+}
+function providerBars(t){ return connTable(t); }
+function detail(t){
+  return `<div class="phead"><strong>计划详情</strong><span class="pill ${PCLS[t.status]}">${LABEL[t.status]}</span></div>
+  <div class="scroll" style="padding:14px;display:flex;flex-direction:column;gap:14px">
+    <div><div class="mono" style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.file}</div><div class="sub mono">${t.id}</div></div>
+    <div><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:6px"><span>${t.size}</span><span class="mono">${t.pct}%</span></div>
+      ${idmBar(t,14)}</div>
+    <dl class="kv"><dt>接收端</dt><dd class="mono">${t.consumer}</dd><dt>调度池</dt><dd>${t.pool}</dd><dt>实时速率</dt><dd class="mono">${t.speed}</dd><dt>最近事件</dt><dd class="mono">${t.ev} · ${t.at}</dd></dl>
+    <div><div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:8px">节点分块明细</div>${providerBars(t)}</div>
+    ${actions(t)}
+  </div>`;
+}
+
+function renderA(){
+  return head()+`<div class="body">${kpis()}
+    <div class="a-grid">
+      <section class="panel">
+        <div class="phead"><strong>传输任务</strong>
+          <div class="seg">${[['all','全部 '+TASKS.length],['running','传输中'],['pending','待规划'],['issue','异常']].map(([k,l])=>`<button data-f="${k}" class="${filterA===k?'on':''}">${l}</button>`).join('')}</div></div>
+        <div class="scroll"><table>
+          <colgroup><col style="width:26%"><col style="width:15%"><col style="width:14%"><col style="width:27%"><col style="width:18%"></colgroup>
+          <thead><tr><th>任务 / 文件</th><th>接收端</th><th>状态</th><th>进度</th><th>最近事件</th></tr></thead>
+          <tbody>${TASKS.filter(t=>filterA==='all'||(filterA==='issue'?['paused','failed','cancelled'].includes(t.status):t.status===filterA)).map(t=>`<tr data-id="${t.id}" class="${t.id===sel?'sel':''} ${t.id===flashId?'flash':''}">
+            <td><div class="mono" style="font-weight:600;overflow:hidden;text-overflow:ellipsis">${t.file}</div><div class="sub mono">${t.id} · ${t.size}</div></td>
+            <td class="mono">${t.consumer}</td>
+            <td><span class="pill ${PCLS[t.status]}">${LABEL[t.status]}</span></td>
+            <td><div style="display:flex;align-items:center;gap:8px"><div style="flex:1">${idmBar(t,8)}</div><span class="mono" style="width:34px;text-align:right">${t.pct}%</span></div></td>
+            <td class="mono" style="color:var(--muted);font-size:11px"><div style="overflow:hidden;text-overflow:ellipsis" title="${t.ev}">${t.ev}</div><div class="sub" style="margin:0">${t.at}</div></td></tr>`).join('')}</tbody>
+        </table></div>
+      </section>
+      <aside class="panel">${detail(task(sel))}</aside>
+    </div></div>`;
+}
+
+function renderB(){
+  const order=['pending','running','paused','completed','failed'];
+  return head()+`<div class="body">${kpis()}
+    <div class="lanes">${order.map(s=>{
+      const list=TASKS.filter(t=>t.status===s||(s==='failed'&&t.status==='cancelled'));
+      return `<section class="lane"><div class="lane-h"><span>${s==='failed'?'失败 / 取消':LABEL[s]}</span><span class="pill mono">${list.length}</span></div>
+        <div class="lane-b">${list.length?list.map(t=>`<div class="tcard ${t.id===flashId?'flash':''}" data-id="${t.id}">
+          <div><div class="mono" style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.file}</div>
+            <div class="sub mono">${t.size} → ${t.consumer}</div></div>
+          <div><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:5px"><span>${t.providers.length} 条线路</span><span class="mono">${t.speed!=='—'?t.speed+' · ':''}${t.pct}%</span></div>
+            ${idmBar(t,8)}</div>
+        </div>`).join(''):'<div class="hint" style="text-align:center;padding:24px 0">暂无</div>'}</div></section>`;}).join('')}
+    </div>
+    <section class="panel" style="height:250px;flex-shrink:0"><div class="phead"><strong>${task(sel).file}</strong>${actions(task(sel))}</div>
+      <div class="scroll" style="padding:10px 14px;display:grid;grid-template-columns:3fr 1fr;gap:18px;align-content:start"><div>${idmBar(task(sel),14)}<div style="height:8px"></div>${providerBars(task(sel))}</div>
+      <dl class="kv"><dt>接收端</dt><dd class="mono">${task(sel).consumer}</dd><dt>调度池</dt><dd>${task(sel).pool}</dd><dt>最近事件</dt><dd class="mono">${task(sel).ev} · ${task(sel).at}</dd></dl></div>
+    </section></div>`;
+}
+
+function renderC(){
+  const t=task(sel);
+  return head()+`<div class="body">${kpis()}
+    <div class="c-grid">
+      <section class="panel"><div class="phead"><strong>任务</strong><span class="pill mono">${TASKS.length}</span></div>
+        <div class="scroll">${TASKS.map(x=>`<div class="trow ${x.id===sel?'sel':''} ${x.id===flashId?'flash':''}" data-id="${x.id}">
+          <div style="display:flex;justify-content:space-between;gap:8px"><span class="mono" style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${x.file}</span><span class="pill ${PCLS[x.status]}">${LABEL[x.status]}</span></div>
+          <div style="display:flex;align-items:center;gap:8px"><div style="flex:1">${idmBar(x,6)}</div><span class="mono" style="width:34px;text-align:right;font-size:11px;color:var(--sec)">${x.pct}%</span></div></div>`).join('')}</div></section>
+      <section class="panel">
+        <div class="phead"><div><strong class="mono">${t.file}</strong> <span class="sub">${t.size} · ${t.pool}</span></div>${actions(t)}</div>
+        <div class="scroll">
+          <div class="topo">
+            <div>${t.providers.length?t.providers.map(([n,s],i)=>`<div class="prov"><span style="display:flex;align-items:center;gap:8px"><span style="width:4px;height:22px;border-radius:99px;background:${nodeColor(n)}"></span><strong style="font-size:12px">${n}</strong></span><span class="mono" style="font-size:11px;color:var(--sec)">${s}%</span></div>`).join(''):'<div class="hint">等待调度器分配 Provider 线路</div>'}</div>
+            <svg width="70" height="${Math.max(60,t.providers.length*52)}" style="display:block">${t.providers.map((p,i)=>`<path d="M0 ${22+i*52} C 35 ${22+i*52}, 35 ${Math.max(60,t.providers.length*52)/2}, 70 ${Math.max(60,t.providers.length*52)/2}" stroke="${nodeColor(p[0])}" stroke-opacity=".55" fill="none" stroke-width="1.5"/>`).join('')}</svg>
+            <div class="sink"><span class="sub">接收端</span><strong class="mono">${t.consumer}</strong><span class="mono" style="font-size:20px;font-weight:700;color:var(--ok)">${t.pct}%</span><span class="sub mono">${t.speed}</span></div>
+          </div>
+          <div style="padding:0 18px 18px;display:flex;flex-direction:column;gap:10px"><div style="font-size:11px;font-weight:700;color:var(--muted)">分块进度（每段一个节点，段内填充 = 该节点已接收）</div>${idmBar(t,16)}${connTable(t)}</div>
+        </div>
+      </section>
+      <section class="panel"><div class="phead"><strong>状态事件流</strong><span class="live" style="width:auto"><span class="dot ok"></span>SSE</span></div>
+        <div class="scroll">${events.slice(0,30).map(e=>`<div class="ev"><div style="display:flex;justify-content:space-between"><strong style="font-size:12px">${e.kind}</strong><span class="mono sub" style="margin:0">${e.at}</span></div><span class="mono sub" style="margin:0">${e.id}</span></div>`).join('')}</div></section>
+    </div></div>`;
+}
+
+function render(){
+  tip.classList.remove('on'); tip.dataset.k='';
+  $('#stage').innerHTML = scheme==='A'?renderA():scheme==='B'?renderB():renderC();
+  flashId=null;
+}
+document.addEventListener('click',e=>{
+  const s=e.target.closest('[data-s]'); if(s){scheme=s.dataset.s;document.querySelectorAll('#schemeSeg button').forEach(b=>b.classList.toggle('on',b===s));render();return;}
+  const p=e.target.closest('[data-p]'); if(p){document.documentElement.dataset.palette=p.dataset.p;document.querySelectorAll('#palSeg button').forEach(b=>b.classList.toggle('on',b===p));render();return;}
+  const a=e.target.closest('[data-act]'); if(a){const t=task(sel);const m={pause:['paused','plan_pause'],resume:['running','plan_resume'],cancel:['cancelled','plan_cancel'],retry:['running','plan_retried']}[a.dataset.act];
+    t.status=m[0];t.ev=m[1];if(a.dataset.act==='retry')t.segs.forEach(s=>s.err=false);syncSpeed(t);t.at=syncAt=nowHMS();events.unshift({kind:m[1],id:t.id,at:t.at});flashId=t.id;render();return;}
+  const f=e.target.closest('[data-f]'); if(f){filterA=f.dataset.f;render();return;}
+  if(e.target.closest('[data-sync]')){syncAt=nowHMS();render();return;}
+  const r=e.target.closest('[data-id]'); if(r){sel=r.dataset.id;render();}
+});
+$('#rulesBtn').onclick=()=>$('#rules').classList.toggle('hidden');
+$('#rulesX').onclick=()=>$('#rules').classList.add('hidden');
+function step(){
+  const run=TASKS.filter(t=>t.status==='running'&&t.segs.length); if(!run.length) return;
+  run.forEach(t=>t.segs.forEach(s=>{ if(!s.err&&s.done<100) s.done=Math.min(100,s.done+1+Math.floor(Math.random()*6)); }));
+  syncAt=nowHMS();
+  run.forEach(t=>{ t.base=Math.max(20,t.base*(0.92+Math.random()*0.16)); recalc(t); if(t.segs.every(s=>s.done>=100)){ t.status='completed'; t.ev='plan_reported';
+    t.at=new Date().toTimeString().slice(0,8); events.unshift({kind:t.ev,id:t.id,at:t.at}); flashId=t.id; } syncSpeed(t); });
+  render();
+}
+$('#simBtn').onclick=step;
+let autoTimer=null;
+$('#autoBtn').onclick=()=>{
+  if(autoTimer){ clearInterval(autoTimer); autoTimer=null; $('#autoBtn').textContent='自动推送：关'; }
+  else { autoTimer=setInterval(step,1500); $('#autoBtn').textContent='自动推送：开'; }
+};
+/* segment hover tooltip */
+const tip=document.createElement('div'); tip.className='ibtip'; document.body.appendChild(tip);
+document.addEventListener('mousemove',e=>{
+  const seg=e.target.closest('.ib[data-tip]');
+  if(!seg){ tip.classList.remove('on'); return; }
+  const [n,range,recv,pct,speed,state]=seg.dataset.tip.split('|');
+  if(tip.dataset.k!==seg.dataset.tip){
+    tip.dataset.k=seg.dataset.tip;
+    tip.innerHTML=`<div class="h"><span class="dot" style="background:${nodeColor(n)}"></span>${n}<span style="margin-left:auto;font-weight:600;color:var(--sec)" class="mono">${pct}</span></div>
+      <div class="r"><span>区间</span><b class="mono">${range}</b></div>
+      <div class="r"><span>已接收</span><b class="mono">${recv}</b></div>
+      <div class="r"><span>速率</span><b class="mono">${speed}</b></div>
+      <div class="r"><span>状态</span><b>${state}</b></div>`;
+  }
+  const r=seg.getBoundingClientRect(), th=tip.offsetHeight||120;
+  const x=Math.min(window.innerWidth-120,Math.max(120,e.clientX));
+  const above=r.top+6-th-8;                       // r includes the 6px invisible hit padding
+  tip.style.left=x+'px';
+  tip.style.top=(above>56?above:r.bottom-6+8)+'px';
+  tip.classList.add('on');
+});
+document.addEventListener('mouseleave',()=>tip.classList.remove('on'));
+render();
+</script>
+</body>
+</html>

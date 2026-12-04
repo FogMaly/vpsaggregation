@@ -1,0 +1,10 @@
+# Deployment operators keep credentials, certificates, and rendered maps here
+# only when they intentionally use a working copy of this template.
+nodes/*.env
+*.crt
+*.key
+*.pem
+secrets/
+certs/
+derp-map.json
+

@@ -1,0 +1,166 @@
+#!/bin/bash
+set -euo pipefail
+
+ARCHIVE_URL="__ARCHIVE_URL__"
+ARCHIVE_SHA256="f48703461a15476951ac4967cdad339d986f4b8096b4eb3ff0829a500502d697"
+CONTROL_UUID="__CONTROL_TUNNEL_UUID__"
+BIN_DIR="/usr/local/lib/vpsaggregation-control-tunnel"
+ETC_DIR="/usr/local/etc/vpsaggregation-control-tunnel"
+RC_FILE="/usr/local/etc/rc.d/vpsaggregation-control-tunnel.sh"
+OVERLAY_RC="/usr/local/etc/rc.d/vpsaggregation-overlay.sh"
+ARCHIVE="/tmp/vpsaggregation-sing-box-1.13.14.tar.gz"
+EXTRACT_DIR="/tmp/vpsaggregation-sing-box-1.13.14"
+
+cleanup() {
+  rm -rf "$ARCHIVE" "$EXTRACT_DIR"
+}
+trap cleanup EXIT
+
+[ "$(id -u)" = "0" ] || { echo "root is required" >&2; exit 1; }
+[ "$(uname -m)" = "x86_64" ] || { echo "unsupported architecture" >&2; exit 1; }
+[ -f "$OVERLAY_RC" ] || { echo "managed overlay service is absent" >&2; exit 1; }
+
+rm -rf "$EXTRACT_DIR"
+mkdir -p "$EXTRACT_DIR" "$BIN_DIR" "$ETC_DIR"
+curl -fsSL --retry 5 --connect-timeout 15 --max-time 300 "$ARCHIVE_URL" -o "$ARCHIVE"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  printf '%s  %s\n' "$ARCHIVE_SHA256" "$ARCHIVE" | sha256sum -c -
+else
+  actual="$(openssl dgst -sha256 "$ARCHIVE" | awk '{print $NF}')"
+  [ "$actual" = "$ARCHIVE_SHA256" ] || { echo "archive digest mismatch" >&2; exit 1; }
+fi
+
+tar -xzf "$ARCHIVE" -C "$EXTRACT_DIR"
+cp "$EXTRACT_DIR/sing-box-1.13.14-linux-amd64/sing-box" "$BIN_DIR/sing-box.new"
+chmod 0755 "$BIN_DIR/sing-box.new"
+"$BIN_DIR/sing-box.new" version >/dev/null
+mv -f "$BIN_DIR/sing-box.new" "$BIN_DIR/sing-box"
+
+umask 077
+cat >"$ETC_DIR/config.json.new" <<EOF_CONFIG
+{
+  "log": {"level": "warn", "timestamp": true},
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "tailscaled-local-proxy",
+      "listen": "127.0.0.1",
+      "listen_port": 20808
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "headscale-control-tunnel",
+      "server": "n.fogidc.com",
+      "server_port": 443,
+      "uuid": "$CONTROL_UUID",
+      "tls": {"enabled": true, "server_name": "n.fogidc.com"},
+      "transport": {"type": "ws", "path": "/_vpsaggregation/control/v1"}
+    },
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {
+    "rules": [
+      {
+        "inbound": "tailscaled-local-proxy",
+        "domain": "n.fogmaly.top",
+        "port": 443,
+        "action": "route",
+        "outbound": "headscale-control-tunnel"
+      },
+      {
+        "inbound": "tailscaled-local-proxy",
+        "action": "route",
+        "outbound": "direct"
+      }
+    ],
+    "final": "direct"
+  }
+}
+EOF_CONFIG
+"$BIN_DIR/sing-box" check -c "$ETC_DIR/config.json.new"
+mv -f "$ETC_DIR/config.json.new" "$ETC_DIR/config.json"
+chmod 0600 "$ETC_DIR/config.json"
+
+cat >"$RC_FILE.new" <<'EOF_RC'
+#!/bin/sh
+BIN='/usr/local/lib/vpsaggregation-control-tunnel/sing-box'
+CONFIG='/usr/local/etc/vpsaggregation-control-tunnel/config.json'
+PID_FILE='/var/run/vpsaggregation-control-tunnel.pid'
+LOG_FILE='/var/log/vpsaggregation-control-tunnel.log'
+
+is_running() {
+  [ -s "$PID_FILE" ] || return 1
+  pid="$(cat "$PID_FILE" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+case "${1:-}" in
+  start)
+    if is_running; then exit 0; fi
+    rm -f "$PID_FILE"
+    nohup "$BIN" run -c "$CONFIG" >>"$LOG_FILE" 2>&1 </dev/null 9>&- &
+    echo "$!" >"$PID_FILE"
+    chmod 0600 "$PID_FILE"
+    attempts=0
+    while ! curl -fsS --max-time 1 --proxy http://127.0.0.1:20808 'https://n.fogmaly.top/key?v=110' >/dev/null 2>&1 && is_running && [ "$attempts" -lt 30 ]; do
+      sleep 1
+      attempts=$((attempts + 1))
+    done
+    if ! is_running || ! curl -fsS --max-time 10 --proxy http://127.0.0.1:20808 'https://n.fogmaly.top/key?v=110' | grep -q '"publicKey":"mkey:'; then
+      "$0" stop >/dev/null 2>&1 || true
+      exit 1
+    fi
+    ;;
+  stop)
+    if is_running; then
+      pid="$(cat "$PID_FILE")"
+      kill "$pid" 2>/dev/null || true
+      attempts=0
+      while kill -0 "$pid" 2>/dev/null && [ "$attempts" -lt 15 ]; do sleep 1; attempts=$((attempts + 1)); done
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE"
+    ;;
+  restart) "$0" stop; "$0" start ;;
+  status)
+    is_running && echo 'VPSAggregation control tunnel is running' && exit 0
+    echo 'VPSAggregation control tunnel is not running'
+    exit 1
+    ;;
+  *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 2 ;;
+esac
+EOF_RC
+/bin/sh -n "$RC_FILE.new"
+mv -f "$RC_FILE.new" "$RC_FILE"
+chmod 0700 "$RC_FILE"
+
+if ! grep -q '^CONTROL_TUNNEL_RC=' "$OVERLAY_RC"; then
+  cp -p "$OVERLAY_RC" "$OVERLAY_RC.pre-control-tunnel"
+  awk '
+    /^SOCKET_GROUP=/ {
+      print
+      print "CONTROL_TUNNEL_RC=\047/usr/local/etc/rc.d/vpsaggregation-control-tunnel.sh\047"
+      next
+    }
+    /^    nohup "\$TAILSCALED_BIN"/ {
+      print "    \"$CONTROL_TUNNEL_RC\" start"
+      sub(/^    nohup /, "    HTTPS_PROXY=\047http:\/\/127.0.0.1:20808\047 HTTP_PROXY=\047http:\/\/127.0.0.1:20808\047 https_proxy=\047http:\/\/127.0.0.1:20808\047 http_proxy=\047http:\/\/127.0.0.1:20808\047 nohup ")
+      sub(/<\/dev\/null &$/, "<\/dev\/null 9>\\&- &")
+    }
+    {print}
+  ' "$OVERLAY_RC" >"$OVERLAY_RC.new"
+  /bin/sh -n "$OVERLAY_RC.new"
+  grep -q '^CONTROL_TUNNEL_RC=' "$OVERLAY_RC.new"
+  grep -q '^    HTTPS_PROXY=' "$OVERLAY_RC.new"
+  mv -f "$OVERLAY_RC.new" "$OVERLAY_RC"
+  chmod 0700 "$OVERLAY_RC"
+fi
+
+"$RC_FILE" restart
+"$OVERLAY_RC" restart
+"$RC_FILE" status
+"$OVERLAY_RC" status
+printf '%s\n' 'control tunnel installed and managed overlay restarted'

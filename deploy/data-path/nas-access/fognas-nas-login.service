@@ -1,0 +1,21 @@
+[Unit]
+Description=FogNAS NAS web access login
+After=network.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=nas-login:/etc/fognas-nas-access/login.json
+# Bans, remembered devices and SSH openings survive restarts here (/var/lib/fognas-nas-login).
+StateDirectory=fognas-nas-login
+StateDirectoryMode=0750
+ExecStart=/usr/bin/python3 -B /opt/fognas-nas-login/login_server.py
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

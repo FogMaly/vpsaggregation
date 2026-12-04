@@ -2,242 +2,282 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ================================================
-   PurCarte 磨砂玻璃风格 - 全局样式
-   ================================================ */
-
-/* ---- 基础重置 & 滚动 ---- */
 @layer base {
-  * {
-    margin: 0;
-    padding: 0;
+  *,
+  *::before,
+  *::after {
     box-sizing: border-box;
   }
 
   html,
-  body {
-    width: 100%;
+  body,
+  #app {
     min-height: 100%;
-    overflow-x: hidden;
   }
 
   html {
-    scroll-behavior: smooth;
-    /* 滚动由 html 处理 */
+    color-scheme: light;
     overflow-y: auto;
   }
 
+  html.dark {
+    color-scheme: dark;
+  }
+
   body {
-    /* 透明背景，让视频/图片背景透上来 */
-    background-color: transparent;
-    color: #e3e2e3;
-    font-family: 'Space Grotesk', system-ui, sans-serif;
+    margin: 0;
+    min-width: 320px;
     min-height: 100vh;
-    /* 过渡主题色 */
-    transition: background-color 0.3s ease, color 0.3s ease;
-    /* 防止子元素穿透滚动 */
+    overflow-x: hidden;
+    background: #f8fafc;
+    color: #0f172a;
+    font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+    font-feature-settings: "tnum" 1;
+    letter-spacing: 0;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
-  /* 浅色模式 */
-  html:not(.dark) body {
-    color: #111827;
-  }
-
-  /* 深色模式 body 背景（作为视频未加载时的回退） */
   html.dark body {
-    background-color: #020617;
+    background: #0d1211;
+    color: #e7eeec;
   }
 
-  /* 选中文字 */
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  html.dark select option {
+    background-color: #151d1b;
+    color: #e7eeec;
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid #3b82f6;
+    outline-offset: 2px;
+  }
+
   ::selection {
-    background: rgba(59, 130, 246, 0.3);
-    color: inherit;
+    background: rgba(59, 130, 246, 0.2);
+  }
+
+  /* Node colour identity (see utils/nodeColors.js) + LED progress tuning */
+  :root {
+    --node-0: #3d74c4;
+    --node-1: #2e8f6b;
+    --node-2: #b07a2c;
+    --node-3: #7660c4;
+    --node-4: #bd5272;
+    --node-5: #2a8a90;
+    --node-6: #ad6638;
+    --node-7: #636d7c;
+    --led-unlit: 30%;
+    --led-empty: rgba(15, 23, 42, 0.12);
+    --led-hold: 0.55;
+    --led-glow: 45%;
+    --led-glow2: 0%;
+  }
+
+  html.dark {
+    --node-0: #6f9fe0;
+    --node-1: #5cb593;
+    --node-2: #d5a35e;
+    --node-3: #9d8ce0;
+    --node-4: #d77f9a;
+    --node-5: #52b2b6;
+    --node-6: #cc8b62;
+    --node-7: #8e99aa;
+    --led-unlit: 20%;
+    --led-empty: rgba(255, 255, 255, 0.12);
+    --led-hold: 0.4;
+    --led-glow: 70%;
+    --led-glow2: 28%;
   }
 }
 
-/* ---- 磨砂玻璃卡片 ---- */
 @layer components {
-  /* 深色磨砂玻璃卡片 */
-  .glass-card {
-    @apply rounded-[10px] border transition-all duration-300;
+  .ui-panel {
+    @apply rounded-lg border border-gray-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/10 dark:bg-[#151d1b] dark:shadow-none;
   }
 
-  .glass-card-dark {
-    background: rgba(23, 23, 23, 0.5) !important;
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.1) !important;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  .ui-subpanel {
+    @apply rounded-md border border-gray-200 bg-gray-50 dark:border-white/10 dark:bg-white/[0.035];
   }
 
-  /* 浅色磨砂玻璃卡片 */
-  .glass-card-light {
-    background: rgba(255, 255, 255, 0.5) !important;
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(0, 0, 0, 0.1) !important;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  .ui-input {
+    @apply min-h-10 rounded-md border border-gray-200 bg-white px-3 text-sm text-gray-950 placeholder:text-gray-400 hover:border-gray-300 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15 dark:border-white/15 dark:bg-[#0d1211] dark:text-gray-100 dark:placeholder:text-gray-500 dark:hover:border-white/25 dark:focus:border-blue-400 dark:focus:ring-blue-400/15;
   }
 
-  /* 磨砂玻璃卡片悬停态 */
-  .glass-card-dark:hover {
-    background: rgba(23, 23, 23, 0.6) !important;
-    border-color: rgba(255, 255, 255, 0.15) !important;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  .ui-button {
+    @apply inline-flex min-h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-gray-200 bg-white px-3 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300 hover:bg-gray-50 disabled:opacity-50 dark:border-white/15 dark:bg-white/[0.04] dark:text-gray-200 dark:hover:bg-white/[0.08];
   }
 
-  .glass-card-light:hover {
-    background: rgba(255, 255, 255, 0.65) !important;
-    border-color: rgba(0, 0, 0, 0.15) !important;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  .ui-primary-button {
+    @apply inline-flex min-h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-blue-600 bg-blue-600 px-3 text-sm font-semibold text-white transition-colors hover:border-blue-700 hover:bg-blue-700 disabled:opacity-50 dark:border-blue-500 dark:bg-blue-500 dark:text-white dark:hover:border-blue-400 dark:hover:bg-blue-400;
   }
 
-  /* ---- 磨砂玻璃输入框 ---- */
-  .glass-input-dark {
-    background: rgba(255, 255, 255, 0.05) !important;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  .ui-danger-button {
+    @apply inline-flex min-h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-red-600 bg-red-600 px-3 text-sm font-semibold text-white transition-colors hover:border-red-700 hover:bg-red-700 disabled:opacity-50 dark:border-red-500 dark:bg-red-600 dark:hover:bg-red-500;
   }
 
-  .glass-input-dark:hover {
-    background: rgba(255, 255, 255, 0.08) !important;
-    border-color: rgba(255, 255, 255, 0.15) !important;
+  .ui-icon-button {
+    @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 hover:text-gray-950 disabled:opacity-50 dark:border-white/15 dark:bg-white/[0.04] dark:text-gray-300 dark:hover:bg-white/[0.08] dark:hover:text-white;
   }
 
-  .glass-input-dark:focus {
-    background: rgba(255, 255, 255, 0.1) !important;
-    border-color: rgba(59, 130, 246, 0.5) !important;
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  .ui-quiet-icon {
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[#596963] transition-colors hover:bg-[#edf3f1] hover:text-[#17201e] dark:text-gray-300 dark:hover:bg-white/[0.08] dark:hover:text-white;
   }
 
-  .glass-input-light {
-    background: rgba(255, 255, 255, 0.6) !important;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(0, 0, 0, 0.1) !important;
+  .ui-table-head {
+    @apply bg-gray-50 text-xs font-semibold text-gray-500 dark:bg-white/[0.03] dark:text-gray-400;
   }
 
-  .glass-input-light:hover {
-    background: rgba(255, 255, 255, 0.75) !important;
-    border-color: rgba(0, 0, 0, 0.15) !important;
+  .ui-table-head th {
+    @apply whitespace-nowrap;
   }
 
-  .glass-input-light:focus {
-    background: rgba(255, 255, 255, 0.85) !important;
-    border-color: rgba(59, 130, 246, 0.5) !important;
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  .ui-status {
+    @apply inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium;
   }
 
-  /* ---- 磨砂玻璃按钮 ---- */
-  .glass-btn-dark {
-    background: rgba(255, 255, 255, 0.08) !important;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  .ui-menu-item {
+    @apply flex min-h-9 w-full items-center gap-2 whitespace-nowrap rounded px-2.5 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/[0.07];
   }
 
-  .glass-btn-dark:hover {
-    background: rgba(255, 255, 255, 0.12) !important;
-    border-color: rgba(255, 255, 255, 0.2) !important;
-    transform: translateY(-1px);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  [role='tab'] {
+    @apply shrink-0 whitespace-nowrap;
   }
 
-  .glass-btn-primary-dark {
-    background: linear-gradient(135deg, rgba(59, 130, 246, 0.9), rgba(37, 99, 235, 0.9)) !important;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(59, 130, 246, 0.3) !important;
+  /* Blue Archive 3★ prismatic (出彩: Arona sky-cyan / pearl-white / sakura-pink holographic foil) */
+  .premium-badge-btn {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    letter-spacing: 0.02em;
   }
 
-  .glass-btn-primary-dark:hover {
-    background: linear-gradient(135deg, rgba(59, 130, 246, 1), rgba(37, 99, 235, 1)) !important;
-    transform: translateY(-1px);
-    box-shadow: 0 8px 24px rgba(59, 130, 246, 0.3);
+  .premium-badge-btn.is-premium {
+    border: 1px solid transparent;
+    background:
+      linear-gradient(118deg, #ffffff 0%, #f0f9ff 30%, #fdf2f8 66%, #f3e8ff 100%) padding-box,
+      linear-gradient(120deg, #38bdf8 0%, #a78bfa 45%, #f472b6 80%, #67e8f9 100%) border-box;
+    color: #312e81;
+    box-shadow:
+      0 2px 10px rgba(244, 114, 182, 0.2),
+      0 0 10px rgba(56, 189, 248, 0.18),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+  .premium-badge-btn.is-premium::after {
+    content: "";
+    position: absolute;
+    inset: -40% auto -40% -28%;
+    width: 46%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(125, 211, 252, 0.4) 30%,
+      rgba(255, 255, 255, 0.92) 52%,
+      rgba(249, 168, 212, 0.42) 74%,
+      transparent
+    );
+    transform: skewX(-24deg) translateX(0);
+    transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 0;
+  }
+  .premium-badge-btn.is-premium > * {
+    position: relative;
+    z-index: 1;
+  }
+  .premium-badge-btn.is-premium svg {
+    color: #ec4899;
+    filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.55));
+  }
+  .premium-badge-btn.is-premium:hover {
+    box-shadow:
+      0 3px 14px rgba(244, 114, 182, 0.32),
+      0 0 14px rgba(56, 189, 248, 0.3),
+      inset 0 1px 0 #ffffff;
+  }
+  .premium-badge-btn.is-premium:hover::after {
+    transform: skewX(-24deg) translateX(340%);
   }
 
-  .glass-btn-primary-light {
-    background: linear-gradient(135deg, rgba(37, 99, 235, 0.95), rgba(29, 78, 216, 0.95)) !important;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(37, 99, 235, 0.3) !important;
+  /* Dark mode: Deep Midnight-Obsidian + Luminous Prismatic Pink/Cyan/Pearl Rim */
+  html.dark .premium-badge-btn.is-premium {
+    border: 1px solid transparent;
+    background:
+      linear-gradient(124deg, #0f1724 0%, #18172b 44%, #27172a 78%, #13212c 100%) padding-box,
+      linear-gradient(120deg, rgba(125, 211, 252, 0.92) 0%, rgba(233, 213, 255, 0.95) 42%, rgba(249, 168, 212, 0.94) 76%, rgba(103, 232, 249, 0.9) 100%) border-box;
+    color: #ffffff;
+    text-shadow: 0 0 10px rgba(249, 168, 212, 0.38), 0 0 8px rgba(125, 211, 252, 0.3);
+    box-shadow:
+      0 0 14px rgba(56, 189, 248, 0.2),
+      0 0 16px rgba(244, 114, 182, 0.22),
+      0 2px 6px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  }
+  html.dark .premium-badge-btn.is-premium::after {
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(125, 211, 252, 0.24) 30%,
+      rgba(255, 255, 255, 0.34) 52%,
+      rgba(249, 168, 212, 0.28) 74%,
+      transparent
+    );
+  }
+  html.dark .premium-badge-btn.is-premium svg {
+    color: #f5d0fe;
+    filter: drop-shadow(0 0 5px rgba(125, 211, 252, 0.85)) drop-shadow(0 0 8px rgba(244, 114, 182, 0.78));
+  }
+  html.dark .premium-badge-btn.is-premium:hover {
+    background:
+      linear-gradient(124deg, #131f30 0%, #201e3a 44%, #331d37 78%, #182b3a 100%) padding-box,
+      linear-gradient(120deg, #bae6fd 0%, #ffffff 45%, #fbcfe8 78%, #a5f3fc 100%) border-box;
+    box-shadow:
+      0 0 18px rgba(56, 189, 248, 0.32),
+      0 0 20px rgba(244, 114, 182, 0.34),
+      0 2px 8px rgba(0, 0, 0, 0.6),
+      inset 0 1px 0 rgba(255, 255, 255, 0.5);
   }
 
-  .glass-btn-primary-light:hover {
-    background: linear-gradient(135deg, rgba(37, 99, 235, 1), rgba(29, 78, 216, 1)) !important;
-    transform: translateY(-1px);
-    box-shadow: 0 8px 24px rgba(37, 99, 235, 0.3);
+  /* Normal node: crisp tactical understated surface */
+  .premium-badge-btn.is-normal {
+    border: 1px solid rgba(148, 163, 184, 0.4);
+    background: #ffffff;
+    color: #64748b;
   }
-
-  /* ---- 状态发光效果 ---- */
-  .status-glow-green {
-    box-shadow: 0 0 8px #0bda57, 0 0 16px rgba(11, 218, 87, 0.3);
-    background-color: #0bda57;
+  .premium-badge-btn.is-normal:hover {
+    border-color: rgba(244, 114, 182, 0.5);
+    color: #3730a3;
+    background: #fdf2f8;
   }
-
-  .status-glow-yellow {
-    box-shadow: 0 0 8px #facc15, 0 0 16px rgba(250, 204, 21, 0.3);
-    background-color: #facc15;
+  html.dark .premium-badge-btn.is-normal {
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.025);
+    color: #9ca3af;
   }
-
-  .status-glow-red {
-    box-shadow: 0 0 8px #fa5f38, 0 0 16px rgba(250, 95, 56, 0.3);
-    background-color: #fa5f38;
-  }
-
-  /* ---- 数据表格磨砂玻璃样式 ---- */
-  .glass-table-row-dark:hover {
-    background: rgba(255, 255, 255, 0.05) !important;
-  }
-
-  .glass-table-row-light:hover {
-    background: rgba(0, 0, 0, 0.03) !important;
+  html.dark .premium-badge-btn.is-normal:hover {
+    border-color: rgba(186, 230, 253, 0.45);
+    color: #f5d0fe;
+    background: rgba(168, 85, 247, 0.08);
   }
 }
 
-/* ---- 背景图片/视频容器 ---- */
-#background-container {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  z-index: -1;
-  overflow: hidden;
-}
-
-#image-background {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  z-index: 10;
-}
-
-#video-background {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-  z-index: 20;
-}
-
-/* ---- 滚动条美化 ---- */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -245,82 +285,19 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.3);
-  border-radius: 2px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(107, 114, 128, 0.45);
+  background-clip: padding-box;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 128, 0.5);
-}
-
-/* ---- 离线节点红色条纹 ---- */
-.striped-bg-red-translucent-diagonal {
-  background-image: linear-gradient(
-    45deg,
-    rgba(239, 68, 68, 0.1) 25%,
-    transparent 25%,
-    transparent 50%,
-    rgba(239, 68, 68, 0.1) 50%,
-    rgba(239, 68, 68, 0.1) 75%,
-    transparent 75%,
-    transparent 100%
-  );
-  background-size: 60px 60px;
-}
-
-/* ---- 动画 ---- */
-@keyframes fadeIn {
-  from {
-    opacity: 0;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes scaleIn {
-  from {
-    opacity: 0;
-    transform: scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes glowPulse {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.6;
-  }
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.3s ease-out;
-}
-
-.animate-scale-in {
-  animation: scaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.animate-slide-up {
-  animation: slideUp 0.3s ease-out;
-}
-
-.animate-glow-pulse {
-  animation: glowPulse 2s ease-in-out infinite;
 }

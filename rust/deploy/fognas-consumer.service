@@ -1,0 +1,19 @@
+[Unit]
+Description=FogNAS Rust Consumer Daemon (Synology Multi-Volume + Preemptive Tail Racing)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/fognas-consumer
+EnvironmentFile=/usr/local/etc/vpsaggregation-nas/consumer.env
+Environment=SSL_CERT_FILE=/usr/local/etc/vpsaggregation-nas/control-plane-ca.crt
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+MemoryHigh=384M
+MemoryMax=512M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

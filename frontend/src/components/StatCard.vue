@@ -4,7 +4,7 @@ defineProps({
   title: String,
   value: [Number, String],
   unit: String,
-  icon: String,
+  icon: [String, Object, Function],
   subtitle: String,
   progress: Number,
   progressColor: String,
@@ -12,56 +12,30 @@ defineProps({
 </script>
 
 <template>
-  <div :class="isDark ? 'glass-card-dark' : 'glass-card-light'" class="glass-card p-6 transition-all duration-300 animate-slide-up group">
-    <div class="flex items-start justify-between mb-3">
-      <div class="flex-1">
-        <!-- 标题 -->
-        <p :class="isDark ? 'text-white/60' : 'text-gray-500'" class="text-sm font-semibold uppercase tracking-wider transition-colors duration-300">
-          {{ title }}
-        </p>
-        <!-- 数值 -->
-        <div class="flex items-baseline gap-1 mt-3">
-          <span :class="isDark ? 'text-white' : 'text-gray-900'" class="text-3xl font-bold tracking-tight transition-colors duration-300">
-            {{ value }}
-          </span>
-          <span v-if="unit" :class="isDark ? 'text-white/50' : 'text-gray-400'" class="text-lg font-medium transition-colors duration-300">
-            {{ unit }}
-          </span>
+  <article class="ui-panel flex h-full flex-col justify-between p-3.5 xl:p-4">
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0 flex-1">
+        <p class="truncate whitespace-nowrap text-xs font-semibold text-gray-500 dark:text-gray-400" :title="title">{{ title }}</p>
+        <div class="mt-2 flex min-w-0 items-baseline gap-1">
+          <span class="truncate whitespace-nowrap text-2xl font-bold leading-8 text-gray-950 dark:text-white" :title="String(value ?? '')">{{ value }}</span>
+          <span v-if="unit" class="shrink-0 whitespace-nowrap text-sm font-medium text-gray-500 dark:text-gray-400">{{ unit }}</span>
         </div>
       </div>
-      <!-- 图标 -->
-      <div
-        :class="isDark ? 'bg-white/5 text-white/40' : 'bg-black/5 text-gray-400'"
-        class="w-12 h-12 rounded-xl flex items-center justify-center transition-all duration-300 group-hover:scale-110 group-hover:shadow-lg"
-      >
-        <span class="material-symbols-outlined" style="font-size: 24px;">{{ icon }}</span>
-      </div>
+      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-gray-100 text-gray-500 dark:bg-white/[0.06] dark:text-gray-400">
+        <UiIcon :name="icon" class="h-5 w-5" />
+      </span>
     </div>
 
-    <!-- 进度条 -->
-    <div v-if="progress !== undefined" class="mt-3">
-      <div :class="isDark ? 'bg-white/10' : 'bg-black/10'" class="h-1.5 rounded-full overflow-hidden transition-colors duration-300">
-        <div
-          :class="progressColor"
-          class="h-full rounded-full transition-all duration-500"
-          :style="{ width: Math.min(progress, 100) + '%' }"
-        ></div>
-      </div>
+    <div v-if="progress !== undefined" class="mt-3 h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-white/10">
+      <div :class="progressColor" class="h-full rounded-full" :style="{ width: `${Math.max(0, Math.min(progress, 100))}%` }"></div>
     </div>
 
-    <!-- 底部文字 -->
-    <div v-if="subtitle" :class="isDark ? 'border-white/10 text-white/40' : 'border-black/10 text-gray-400'" class="mt-4 pt-3 border-t text-xs transition-colors duration-300">
+    <p
+      v-if="subtitle"
+      class="mt-3 truncate border-t border-gray-100 pt-2.5 text-xs leading-4 text-gray-500 dark:border-white/10 dark:text-gray-400"
+      :title="subtitle"
+    >
       {{ subtitle }}
-    </div>
-  </div>
+    </p>
+  </article>
 </template>
-
-<style scoped>
-.glass-card {
-  @apply cursor-default;
-}
-
-.glass-card:hover {
-  transform: translateY(-2px);
-}
-</style>

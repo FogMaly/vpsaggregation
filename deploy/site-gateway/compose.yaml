@@ -1,0 +1,65 @@
+name: ${COMPOSE_PROJECT_NAME:-vpsaggregation-site-gateway}
+
+services:
+  site-gateway:
+    image: ${TAILSCALE_IMAGE:?Set a reviewed and immutable tailscale/tailscale image tag or digest}
+    restart: unless-stopped
+    network_mode: host
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TS_AUTHKEY: file:/run/secrets/tailscale_authkey
+      TS_AUTH_ONCE: "true"
+      TS_HOSTNAME: ${GATEWAY_HOSTNAME:?Set a unique hostname for this gateway}
+      TS_ROUTES: ${SITE_ROUTES:?Set only the explicit site CIDRs to advertise}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_USERSPACE: "false"
+      TS_ACCEPT_DNS: "false"
+      TS_KUBE_SECRET: ""
+      TS_EXTRA_ARGS: >-
+        --login-server=${HEADSCALE_LOGIN_URL:?Set the trusted Headscale HTTPS URL}
+        --advertise-tags=${GATEWAY_TAG:-tag:site-gateway}
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_ENABLE_METRICS: "true"
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:${GATEWAY_METRICS_PORT:-9002}
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+      - /var/run/tailscale:size=8m,mode=0755
+    secrets:
+      - tailscale_authkey
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -O /dev/null --timeout=3
+          "http://127.0.0.1:${GATEWAY_METRICS_PORT:-9002}/healthz"
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 30s
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
+
+secrets:
+  tailscale_authkey:
+    file: ${TAILSCALE_AUTHKEY_FILE:?Set a file containing a unique short-lived one-time auth key}
+
+volumes:
+  tailscale-state:
+

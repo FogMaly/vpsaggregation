@@ -1,0 +1,91 @@
+{
+  "regions": {
+    "910": {
+      "regionid": 910,
+      "regioncode": "vpsagg-tokyo",
+      "regionname": "VPS Aggregation Tokyo",
+      "latitude": 35.6762,
+      "longitude": 139.6503,
+      "nodes": [
+        {
+          "name": "910a",
+          "regionid": 910,
+          "hostname": "derp-tokyo-a.example.net",
+          "ipv4": "192.0.2.10",
+          "ipv6": "2001:db8:910::10",
+          "stunport": 3478,
+          "derpport": 443,
+          "canport80": true
+        },
+        {
+          "name": "910b",
+          "regionid": 910,
+          "hostname": "derp-tokyo-b.example.net",
+          "ipv4": "192.0.2.11",
+          "ipv6": "2001:db8:910::11",
+          "stunport": 3478,
+          "derpport": 443,
+          "canport80": true
+        }
+      ]
+    },
+    "911": {
+      "regionid": 911,
+      "regioncode": "vpsagg-frankfurt",
+      "regionname": "VPS Aggregation Frankfurt",
+      "latitude": 50.1109,
+      "longitude": 8.6821,
+      "nodes": [
+        {
+          "name": "911a",
+          "regionid": 911,
+          "hostname": "derp-frankfurt-a.example.net",
+          "ipv4": "198.51.100.20",
+          "ipv6": "2001:db8:911::20",
+          "stunport": 3478,
+          "derpport": 443,
+          "canport80": true
+        },
+        {
+          "name": "911b",
+          "regionid": 911,
+          "hostname": "derp-frankfurt-b.example.net",
+          "ipv4": "198.51.100.21",
+          "ipv6": "2001:db8:911::21",
+          "stunport": 3478,
+          "derpport": 443,
+          "canport80": true
+        }
+      ]
+    },
+    "912": {
+      "regionid": 912,
+      "regioncode": "vpsagg-america",
+      "regionname": "VPS Aggregation America",
+      "latitude": 37.7749,
+      "longitude": -122.4194,
+      "nodes": [
+        {
+          "name": "912a",
+          "regionid": 912,
+          "hostname": "derp-america-a.example.net",
+          "ipv4": "203.0.113.30",
+          "ipv6": "2001:db8:912::30",
+          "stunport": 3478,
+          "derpport": 443,
+          "canport80": true
+        },
+        {
+          "name": "912b",
+          "regionid": 912,
+          "hostname": "derp-america-b.example.net",
+          "ipv4": "203.0.113.31",
+          "ipv6": "2001:db8:912::31",
+          "stunport": 3478,
+          "derpport": 443,
+          "canport80": true
+        }
+      ]
+    }
+  }
+}

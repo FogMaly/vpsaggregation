@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import List, Optional
 
 from app.core.config import settings
-from app.core.enums import IngressStatus, EventType, EventSeverity
+from app.core.enums import IngressStatus, EventType, EventSeverity, NodeStatus
 from app.models.ingress import IngressORM, IngressCreate, IngressResponse
 from app.repositories.ingress_repo import IngressRepository
 from app.repositories.node_repo import NodeRepository
@@ -62,10 +62,7 @@ class IngressService:
         if not ingress:
             return None
 
-        # Verify target node is eligible
-        node = await self.node_repo.get_by_node_id(ingress.target_node_id)
-        if not node or node.status.value not in ("healthy", "enabled", "degraded"):
-            raise ValueError(f"Target node {ingress.target_node_id} is not eligible for ingress")
+        self._ensure_publishable_node(await self.node_repo.get_by_node_id(ingress.target_node_id), ingress.target_node_id)
 
         updated = await self.ingress_repo.publish(
             ingress_id=ingress_id,
@@ -100,6 +97,8 @@ class IngressService:
         if not existing:
             raise ValueError(f"Ingress for path {path} not found")
 
+        self._ensure_publishable_node(await self.node_repo.get_by_node_id(new_target_node_id), new_target_node_id)
+
         # Update target and reset TTL
         expires_at = datetime.utcnow() + timedelta(seconds=existing.ttl_seconds)
         updated = await self.ingress_repo.update_by_ingress_id(
@@ -119,6 +118,12 @@ class IngressService:
         )
 
         return self._to_response(updated) if updated else None
+
+
+    def _ensure_publishable_node(self, node, node_id: str) -> None:
+        status = node.status.value if node and hasattr(node.status, "value") else str(node.status) if node else None
+        if status not in {NodeStatus.HEALTHY.value, NodeStatus.ENABLED.value}:
+            raise ValueError(f"Target node {node_id} is not eligible for ingress")
 
     async def cleanup_expired(self) -> int:
         """Clean up expired ingresses."""

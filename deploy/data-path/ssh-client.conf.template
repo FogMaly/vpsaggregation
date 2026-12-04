@@ -1,0 +1,21 @@
+# Render one file per Relay on the Provider, for example relay-a.conf.
+Host vpsagg-data-relay
+    HostName __RELAY_SSH_HOST__
+    User __RELAY_FORWARD_USER__
+    Port __RELAY_SSH_PORT__
+    IdentityFile /etc/vpsaggregation/data-path/__RELAY_NAME__.key
+    IdentitiesOnly yes
+    BatchMode yes
+    StrictHostKeyChecking yes
+    UserKnownHostsFile /etc/vpsaggregation/data-path/__RELAY_NAME__.known_hosts
+    UpdateHostKeys no
+    CheckHostIP yes
+    RequestTTY no
+    PermitLocalCommand no
+    ExitOnForwardFailure yes
+    ConnectTimeout 10
+    ConnectionAttempts 1
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+    TCPKeepAlive no
+    RemoteForward 127.0.0.1:__REMOTE_FORWARD_PORT__ 127.0.0.1:18443

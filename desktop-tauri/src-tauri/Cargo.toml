@@ -1,0 +1,39 @@
+[package]
+name = "fognas-desktop-tauri"
+version = "0.2.0"
+edition = "2021"
+license = "Proprietary"
+description = "FogNAS lightweight Tauri v2 + Rust desktop client (~35 MiB RAM, zero Electron/Node)"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1.0"
+axum = { version = "0.7", features = ["http1", "http2", "json", "query", "tokio"] }
+fognas-sidecar = { path = "../../rust/crates/fognas-sidecar" }
+hex = "0.4"
+rand = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[target.'cfg(windows)'.dependencies]
+# Same versions wry uses, to read the paths of files dropped onto the WebView2 page.
+webview2-com = "0.39"
+windows-core = "0.62"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

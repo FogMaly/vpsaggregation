@@ -1,0 +1,9 @@
+[Unit]
+Description=Re-apply FogNAS SSH openings after boot and every few minutes
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

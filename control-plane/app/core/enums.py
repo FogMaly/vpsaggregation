@@ -27,11 +27,15 @@ class NodeCapability(str, Enum):
 
 class NodeStatus(str, Enum):
     """Status of a VPS node."""
+    DRAFT = "draft"
+    ACTIVE = "healthy"
     ENABLED = "enabled"
     HEALTHY = "healthy"
     DEGRADED = "degraded"
     DOWN = "down"
+    OFFLINE = "down"
     DRAINING = "draining"
+    MAINTENANCE = "draining"
     DISABLED = "disabled"
 
 
@@ -55,14 +59,17 @@ class EventType(str, Enum):
     """Types of system events."""
     NODE_UP = "node_up"
     NODE_DOWN = "node_down"
+    NODE_STATUS_CHANGE = "node_status_change"
     NODE_DEGRADED = "node_degraded"
     NODE_HEALTHY = "node_healthy"
     PATH_CHANGED = "path_changed"
+    INGRESS_UPDATE = "ingress_update"
     INGRESS_ROTATED = "ingress_rotated"
     MANUAL_OVERRIDE_APPLIED = "manual_override_applied"
     HEARTBEAT_TIMEOUT = "heartbeat_timeout"
     SELECTOR_NO_CANDIDATE = "selector_no_candidate"
     POLICY_EVALUATED = "policy_evaluated"
+    CLEANUP_RUN = "cleanup_run"
     SYSTEM_STARTUP = "system_startup"
     SYSTEM_SHUTDOWN = "system_shutdown"
 
@@ -83,7 +90,22 @@ class TrafficClass(str, Enum):
     DEFAULT = "default"
 
 
-# Legacy aliases for backward compatibility
-RuntimeStatus = NodeStatus
-DecisionType = EventType
-IngressStatus = NodeStatus
+class RuntimeStatus(str, Enum):
+    """Runtime state for traffic routing entries."""
+    ACTIVE = "active"
+    STANDBY = "standby"
+    DISABLED = "disabled"
+
+
+class DecisionType(str, Enum):
+    """Decision categories produced by the control plane."""
+    PATH_SELECTION = "path_selection"
+    FAILOVER = "failover"
+    MANUAL_OVERRIDE = "manual_override"
+
+
+class IngressStatus(str, Enum):
+    """Publication state for ingress entries."""
+    PENDING = "pending"
+    PUBLISHED = "published"
+    DISABLED = "disabled"

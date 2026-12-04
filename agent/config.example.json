@@ -1,0 +1,16 @@
+{
+  "endpoint": "https://controller.example.com/api",
+  "enrollment_key": "replace-with-a-node-enrollment-key",
+  "node_id": "uk-edge-01",
+  "node_name": "UK Edge 01",
+  "region": "GB",
+  "roles": ["worker", "egress"],
+  "capabilities": ["http_range"],
+  "interval_seconds": 15,
+  "capability_sync_seconds": 60,
+  "request_timeout_seconds": 10,
+  "state_path": "/var/lib/vpsaggregation-agent/state.json",
+  "disk_path": "/",
+  "verify_tls": true,
+  "allow_insecure_transport": false
+}

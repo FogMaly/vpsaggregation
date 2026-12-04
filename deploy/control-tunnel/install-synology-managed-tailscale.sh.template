@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+
+ARCHIVE_URL="__ARCHIVE_URL__"
+ARCHIVE_SHA256="11be30ad301d48f84ff52fec34f8a2f78eb3e3dee1be4e9624d19fccc8df5540"
+VERSION="1.98.9"
+DEST="/usr/local/lib/vpsaggregation-overlay/bin"
+ARCHIVE="/tmp/vpsaggregation-tailscale-${VERSION}.tgz"
+EXTRACT="/tmp/vpsaggregation-tailscale-${VERSION}"
+
+cleanup() { rm -rf "$ARCHIVE" "$EXTRACT"; }
+trap cleanup EXIT
+
+[ "$(id -u)" = "0" ] || { echo "root is required" >&2; exit 1; }
+[ "$(uname -m)" = "x86_64" ] || { echo "unsupported architecture" >&2; exit 1; }
+rm -rf "$EXTRACT"
+mkdir -p "$EXTRACT" "$DEST"
+curl -fsSL --retry 5 --connect-timeout 15 --max-time 300 "$ARCHIVE_URL" -o "$ARCHIVE"
+if command -v sha256sum >/dev/null 2>&1; then
+  printf '%s  %s\n' "$ARCHIVE_SHA256" "$ARCHIVE" | sha256sum -c -
+else
+  actual="$(openssl dgst -sha256 "$ARCHIVE" | awk '{print $NF}')"
+  [ "$actual" = "$ARCHIVE_SHA256" ] || { echo "archive digest mismatch" >&2; exit 1; }
+fi
+tar -xzf "$ARCHIVE" -C "$EXTRACT"
+source_dir="$EXTRACT/tailscale_${VERSION}_amd64"
+[ -x "$source_dir/tailscale" ] && [ -x "$source_dir/tailscaled" ]
+cp "$source_dir/tailscale" "$DEST/tailscale.new"
+cp "$source_dir/tailscaled" "$DEST/tailscaled.new"
+chmod 0755 "$DEST/tailscale.new" "$DEST/tailscaled.new"
+"$DEST/tailscale.new" version | grep -q "^${VERSION}$"
+"$DEST/tailscaled.new" --version | grep -q "^${VERSION}$"
+mv -f "$DEST/tailscale.new" "$DEST/tailscale"
+mv -f "$DEST/tailscaled.new" "$DEST/tailscaled"
+"$DEST/tailscaled" --version | grep -q "^${VERSION}$"
+printf 'managed Tailscale %s installed without changing the DSM package\n' "$VERSION"

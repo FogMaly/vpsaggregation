@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/fognas-proto",
+    "crates/fognas-storage",
+    "crates/fognas-scheduler",
+    "crates/fognas-provider",
+    "crates/fognas-consumer",
+    "crates/fognas-sidecar",
+    "crates/fognas-agent",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Proprietary"
+
+[workspace.dependencies]
+# Core async runtime & HTTP/TLS (pure Rustls — zero OpenSSL dependency for static musl!)
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "fs", "io-util", "net", "sync", "time", "signal"] }
+tokio-util = { version = "0.7", features = ["rt", "io"] }
+futures-util = "0.3"
+bytes = "1.9"
+http = "1.2"
+hyper = { version = "1.5", features = ["full"] }
+hyper-util = { version = "0.1", features = ["full"] }
+axum = { version = "0.7", features = ["http1", "http2", "json", "query", "tokio"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "http2", "json", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls-pemfile = "2.2"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
+
+# Serialization, Crypto, Compression
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+hmac = "0.12"
+blake3 = "1.5"
+hex = "0.4"
+base64 = "0.22"
+subtle = "2.6"
+lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
+
+# Utilities & Logging
+thiserror = "2.0"
+anyhow = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+percent-encoding = "2.3"
+rand = "0.8"
+tempfile = "3.15"
+libc = "0.2"
+
+# Workspace internal crates
+fognas-proto = { path = "crates/fognas-proto" }
+fognas-storage = { path = "crates/fognas-storage" }
+fognas-scheduler = { path = "crates/fognas-scheduler" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

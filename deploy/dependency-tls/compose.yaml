@@ -1,0 +1,87 @@
+name: vpsaggregation-dependencies
+
+services:
+  postgres:
+    image: postgres@sha256:3d0f7584ed7d04e27fa050d6683a74746608faf21f202be78460d679cc56461f
+    container_name: vpsaggregation-postgres
+    restart: unless-stopped
+    stop_signal: SIGINT
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:5432:5432"
+    env_file:
+      - /etc/vpsaggregation/secrets/postgres.env
+    tmpfs:
+      - /var/run/postgresql:rw,nosuid,nodev,mode=0775,uid=70,gid=70
+    volumes:
+      - vpsaggregation-postgres-data:/var/lib/postgresql/data
+      - /etc/vpsaggregation/pki/postgres:/run/vpsaggregation-tls:ro
+      - /etc/vpsaggregation/postgres-hba.conf:/etc/vpsaggregation/pg_hba.conf:ro
+    command:
+      - postgres
+      - -c
+      - listen_addresses=0.0.0.0
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/vpsaggregation-tls/server.crt
+      - -c
+      - ssl_key_file=/run/vpsaggregation-tls/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - hba_file=/etc/vpsaggregation/pg_hba.conf
+    healthcheck:
+      test: ["CMD-SHELL", "su-exec postgres pg_isready -U postgres -d control_plane"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4.11-alpine@sha256:57e4255cc971b1c8d6f8a6ca283ac01bc3ecdd914273ef6bfaede87aaecd6541
+    container_name: vpsaggregation-redis
+    hostname: vpsaggregation-redis
+    restart: unless-stopped
+    user: "999:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:6379:6379"
+    env_file:
+      - /etc/vpsaggregation/secrets/redis.env
+    volumes:
+      - vpsaggregation-redis-data:/data
+      - /etc/vpsaggregation/pki/redis:/run/vpsaggregation-tls:ro
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server --bind 0.0.0.0 --protected-mode yes
+        --port 0 --tls-port 6379
+        --tls-cert-file /run/vpsaggregation-tls/server.crt
+        --tls-key-file /run/vpsaggregation-tls/server.key
+        --tls-ca-cert-file /run/vpsaggregation-tls/ca.crt
+        --tls-auth-clients no --tls-protocols "TLSv1.2 TLSv1.3"
+        --appendonly yes --appendfsync everysec --requirepass "$$REDIS_PASSWORD"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --tls
+          --cacert /run/vpsaggregation-tls/ca.crt -h 127.0.0.1 -p 6379 ping
+          | grep -q PONG
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  vpsaggregation-postgres-data:
+    external: true
+  vpsaggregation-redis-data:
+    external: true
+

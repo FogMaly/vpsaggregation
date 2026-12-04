@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "status": "not_run",
+  "captured_at": "REPLACE_WITH_UTC",
+  "baseline": {
+    "transport_mode": "tailscale_localapi",
+    "direct": false,
+    "single_stream_mbps": 1.6081,
+    "parallel_accepted": false
+  },
+  "candidate": {
+    "transport_mode": "https",
+    "provider_transport_mode": "token_tls_gateway",
+    "provider_self_identity_checked_per_request": true,
+    "consumer_socket_whois": false,
+    "tls_hostname": "REPLACE_WITH_HOSTNAME",
+    "tls_version": "REPLACE_WITH_TLS_VERSION",
+    "certificate_sha256": "REPLACE_WITH_SHA256"
+  },
+  "rate_allocation": {
+    "preferred_transport": "REPLACE_WITH_TRANSPORT",
+    "network_path_type": "REPLACE_WITH_PATH_TYPE",
+    "parallelism_cap": 0,
+    "bandwidth_budget_mbps": 0,
+    "qos_guarantee": false
+  },
+  "relays": [
+    {"id": "relay-a", "failure_domain": "REPLACE", "failover_seconds": 0},
+    {"id": "relay-b", "failure_domain": "REPLACE", "failover_seconds": 0}
+  ],
+  "transfers": [],
+  "resume_canary": {
+    "size_bytes": 16777216,
+    "resumed_range_bytes": 0,
+    "resumed_range_chunk_count": 0,
+    "full_hash_verified": false
+  },
+  "negative_tests": {
+    "expired_token_rejected": false,
+    "wrong_scope_rejected": false,
+    "out_of_range_rejected": false,
+    "managed_identity_loss_rejected": false,
+    "plaintext_http_rejected": false,
+    "hostname_mismatch_rejected": false,
+    "redirect_rejected": false,
+    "non_pty_exec_rejected": false,
+    "subsystem_rejected": false,
+    "local_stream_socket_forward_rejected": false,
+    "remote_stream_socket_forward_rejected": false,
+    "slow_connection_limit_enforced": false
+  },
+  "packet_evidence": {
+    "external_tls_packets": 0,
+    "ssh_packets": 0,
+    "plaintext_body_matches": 0,
+    "plaintext_authorization_matches": 0
+  },
+  "accepted": false,
+  "qos_guarantee": false
+}

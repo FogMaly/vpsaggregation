@@ -1,0 +1,24 @@
+# Install one reviewed Match block on each Relay, then validate the complete
+# daemon configuration with sshd -t before reload. Use a distinct user/port
+# tuple for every Provider-to-Relay relationship.
+Match User __RELAY_FORWARD_USER__
+    AuthenticationMethods publickey
+    AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    PubkeyAuthentication yes
+    AllowAgentForwarding no
+    AllowTcpForwarding remote
+    # TCP forwarding controls do not cover Unix-domain socket forwarding.
+    # Disable StreamLocal forwarding explicitly so PermitListen cannot be
+    # bypassed with a socket path.
+    AllowStreamLocalForwarding no
+    GatewayPorts no
+    PermitOpen none
+    PermitListen 127.0.0.1:__REMOTE_FORWARD_PORT__
+    # Zero session channels still permits the remote forward while rejecting
+    # shell, exec, and subsystem requests, including requests without a PTY.
+    MaxSessions 0
+    PermitTunnel no
+    PermitTTY no
+    X11Forwarding no

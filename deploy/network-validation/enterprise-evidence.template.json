@@ -1,0 +1,39 @@
+{
+  "artifacts": [
+    {"captured_at":"REPLACE_WITH_UTC","command":"REPLACE_WITH_REDACTED_COMMAND","kind":"api_failover","path":"artifacts/api-failover.json","sha256":"REPLACE_WITH_SHA256","source_host":"REPLACE_WITH_HOST"},
+    {"captured_at":"REPLACE_WITH_UTC","command":"REPLACE_WITH_REDACTED_COMMAND","kind":"postgres_pitr","path":"artifacts/postgres-pitr.json","sha256":"REPLACE_WITH_SHA256","source_host":"REPLACE_WITH_HOST"},
+    {"captured_at":"REPLACE_WITH_UTC","command":"REPLACE_WITH_REDACTED_COMMAND","kind":"headscale_restore","path":"artifacts/headscale-restore.json","sha256":"REPLACE_WITH_SHA256","source_host":"REPLACE_WITH_HOST"},
+    {"captured_at":"REPLACE_WITH_UTC","command":"REPLACE_WITH_REDACTED_COMMAND","kind":"relay_failover","path":"artifacts/relay-failover.json","sha256":"REPLACE_WITH_SHA256","source_host":"REPLACE_WITH_HOST"},
+    {"captured_at":"REPLACE_WITH_UTC","command":"REPLACE_WITH_REDACTED_COMMAND","kind":"site_failover","path":"artifacts/site-failover.json","sha256":"REPLACE_WITH_SHA256","source_host":"REPLACE_WITH_HOST"},
+    {"captured_at":"REPLACE_WITH_UTC","command":"REPLACE_WITH_REDACTED_COMMAND","kind":"policy_propagation","path":"artifacts/policy-propagation.json","sha256":"REPLACE_WITH_SHA256","source_host":"REPLACE_WITH_HOST"},
+    {"captured_at":"REPLACE_WITH_UTC","command":"REPLACE_WITH_REDACTED_COMMAND","kind":"reconnect_storm","path":"artifacts/reconnect-storm.json","sha256":"REPLACE_WITH_SHA256","source_host":"REPLACE_WITH_HOST"},
+    {"captured_at":"REPLACE_WITH_UTC","command":"REPLACE_WITH_REDACTED_COMMAND","kind":"database_growth","path":"artifacts/database-growth.json","sha256":"REPLACE_WITH_SHA256","source_host":"REPLACE_WITH_HOST"},
+    {"captured_at":"REPLACE_WITH_UTC","command":"REPLACE_WITH_REDACTED_COMMAND","kind":"cost_report","path":"artifacts/cost-report.json","sha256":"REPLACE_WITH_SHA256","source_host":"REPLACE_WITH_HOST"}
+  ],
+  "capacity": {"profiles": [
+    {"api_p95_ms":0,"api_p99_ms":0,"database_growth_bytes":0,"estimated_monthly_cost_usd":0,"policy_propagation_p99_seconds":0,"profile":"S","registered_nodes":100,"relay_throughput_mbps":0,"simultaneously_reconnecting":80},
+    {"api_p95_ms":0,"api_p99_ms":0,"database_growth_bytes":0,"estimated_monthly_cost_usd":0,"policy_propagation_p99_seconds":0,"profile":"M","registered_nodes":1000,"relay_throughput_mbps":0,"simultaneously_reconnecting":700},
+    {"api_p95_ms":0,"api_p99_ms":0,"database_growth_bytes":0,"estimated_monthly_cost_usd":0,"policy_propagation_p99_seconds":0,"profile":"L","registered_nodes":10000,"relay_throughput_mbps":0,"simultaneously_reconnecting":3000}
+  ]},
+  "environment": {"disposable":true,"finished_at":"REPLACE_WITH_UTC","infrastructure_id":"REPLACE_WITH_ID","name":"REPLACE_WITH_NAME","started_at":"REPLACE_WITH_UTC"},
+  "evidence_mode": "template",
+  "network": {"path_switch_count":0,"relay_failover_seconds":0,"site_failover_seconds":0},
+  "operators": {"approver":"REPLACE_WITH_PRINCIPAL","executor":"REPLACE_WITH_DIFFERENT_PRINCIPAL"},
+  "recovery": {
+    "api":{"restored_revision":"REPLACE_WITH_REVISION","rpo_seconds":0,"rto_seconds":0},
+    "headscale":{"restored_revision":"REPLACE_WITH_REVISION","rpo_seconds":0,"rto_seconds":0},
+    "postgres_pitr":{"backup_id":"REPLACE_WITH_BACKUP","restored_time":"REPLACE_WITH_UTC","target_time":"REPLACE_WITH_UTC","wal_end_lsn":"0/0"}
+  },
+  "relays": [
+    {"failure_domain":"REPLACE_FD_1","region":"region-a","relay_id":"relay-a-1"},{"failure_domain":"REPLACE_FD_2","region":"region-a","relay_id":"relay-a-2"},
+    {"failure_domain":"REPLACE_FD_3","region":"region-b","relay_id":"relay-b-1"},{"failure_domain":"REPLACE_FD_4","region":"region-b","relay_id":"relay-b-2"},
+    {"failure_domain":"REPLACE_FD_5","region":"region-c","relay_id":"relay-c-1"},{"failure_domain":"REPLACE_FD_6","region":"region-c","relay_id":"relay-c-2"}
+  ],
+  "run_id": "REPLACE_WITH_RUN_ID",
+  "schema_version": 1,
+  "signature": {"algorithm":"ed25519","key_id":"REPLACE_WITH_KEY_ID","value":""},
+  "sites": [
+    {"failure_domain":"REPLACE_SITE_FD_A","gateway_ids":["gateway-a-1","gateway-a-2"],"site_id":"site-a"},
+    {"failure_domain":"REPLACE_SITE_FD_B","gateway_ids":["gateway-b-1","gateway-b-2"],"site_id":"site-b"}
+  ]
+}

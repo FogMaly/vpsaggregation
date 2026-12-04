@@ -1,0 +1,110 @@
+{
+  "captured_at": "2026-07-19T19:36:17Z",
+  "evidence_mode": "real_canary",
+  "headscale": {
+    "image": "ghcr.io/juanfont/headscale@sha256:d337f1be4a9155b330aa9077bf6c82d24ff0581b8e69390ebc6d7c623bb339ce",
+    "status": "healthy",
+    "version": "v0.29.2"
+  },
+  "limitations": [
+    "The temporary n.fogidc.com:8443 origin is reached through per-node hosts overrides and is not the final DNS-only mesh.fogidc.com:443 endpoint.",
+    "Relay observations use Tailscale's public DERP map, not the planned six self-hosted relays.",
+    "This canary is not a signed enterprise evidence manifest and does not satisfy the two-site recovery, six-relay, PITR, or 10k-node gates.",
+    "The Japan VPS has a pre-existing half-configured linux-image package caused by module I/O errors; Tailscale 1.98.9 itself is active and /dev/net/tun is available."
+  ],
+  "nodes": [
+    {
+      "agent_node_id": "komari-5930f332",
+      "headscale_node_id": 1,
+      "hostname": "vpsagg-jp-canary",
+      "overlay_ipv4": "100.96.0.1",
+      "public_endpoint_redacted": true,
+      "tailscale_version": "1.98.9",
+      "udp_available": true
+    },
+    {
+      "agent_node_id": "komari-7c55dbde",
+      "headscale_node_id": 2,
+      "hostname": "vpsagg-hk-canary",
+      "overlay_ipv4": "100.96.0.2",
+      "public_endpoint_redacted": true,
+      "tailscale_version": "1.98.9",
+      "udp_available": false
+    },
+    {
+      "agent_node_id": "control-vps",
+      "headscale_node_id": 4,
+      "hostname": "vpsagg-control-canary",
+      "overlay_ipv4": "100.96.0.4",
+      "public_endpoint_redacted": true,
+      "tailscale_version": "1.98.9",
+      "udp_available": false
+    },
+    {
+      "agent_node_id": "komari-153ca70d",
+      "headscale_node_id": 5,
+      "hostname": "vpsagg-us-canary",
+      "overlay_ipv4": "100.96.0.5",
+      "public_endpoint_redacted": true,
+      "tailscale_version": "1.98.9",
+      "udp_available": true
+    }
+  ],
+  "observations": [
+    {
+      "captured_at": "2026-07-19T19:15:20Z",
+      "destination": "100.96.0.2",
+      "path": "DERP(hkg)",
+      "rtt_ms": 53,
+      "source": "100.96.0.1",
+      "task_id": "rex_340e6311f0214e0d",
+      "type": "natural_relay"
+    },
+    {
+      "captured_at": "2026-07-19T19:15:27Z",
+      "destination": "100.96.0.1",
+      "path": "DERP(tok)",
+      "rtt_ms": 53,
+      "source": "100.96.0.2",
+      "task_id": "rex_730a93b2feaa44fa",
+      "type": "natural_relay"
+    },
+    {
+      "captured_at": "2026-07-19T19:32:38Z",
+      "destination": "100.96.0.5",
+      "endpoint_redacted": true,
+      "path": "direct",
+      "rtt_ms": 114,
+      "source": "100.96.0.1",
+      "task_id": "rex_d8acadc936134bf9",
+      "type": "direct"
+    },
+    {
+      "captured_at": "2026-07-19T19:32:48Z",
+      "destination": "100.96.0.1",
+      "endpoint_redacted": true,
+      "path": "direct",
+      "rtt_ms": 109,
+      "source": "100.96.0.5",
+      "task_id": "rex_8fc7661d801e43dc",
+      "type": "direct"
+    }
+  ],
+  "path_transition": {
+    "captured_at": "2026-07-19T19:34:37Z",
+    "cleanup": {
+      "input_rule_present": false,
+      "output_rule_present": false
+    },
+    "destination": "100.96.0.1",
+    "sequence": [
+      {"path": "direct", "rtt_ms": 109},
+      {"first_probe_timed_out": true, "path": "DERP(tok)", "rtt_ms": 105},
+      {"path": "direct", "rtt_ms": 109}
+    ],
+    "source": "100.96.0.5",
+    "task_id": "rex_6938044b13644782",
+    "temporary_fault": "Drop only UDP between the US and Japan public IPv4 addresses"
+  },
+  "schema_version": 1
+}

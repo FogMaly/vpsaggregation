@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The lab node intentionally does not boot systemd as PID 1.  The installer
+# only uses systemd-run as a capability probe before it emits the real units;
+# the companion systemctl shim runs those units in an actual network namespace.
+set -euo pipefail
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --wait|--pipe|--quiet) shift ;;
+    -p|--property) shift 2 ;;
+    --property=*) shift ;;
+    --*) shift ;;
+    *) break ;;
+  esac
+done
+
+[[ $# -gt 0 ]] || exit 2
+exec "$@"

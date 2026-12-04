@@ -8,12 +8,18 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import AdminPrincipal
 from app.core.db import get_db
 from app.core.enums import Direction, TrafficClass
+from app.core.rbac import (
+    PERMISSION_NETWORK_READ,
+    PERMISSION_NETWORK_WRITE,
+    require_permissions,
+)
 from app.models.decision import DecisionResponse
 from app.repositories.decision_repo import DecisionRepository
-from app.repositories.node_repo import NodeRepository
 from app.repositories.event_repo import EventRepository
+from app.repositories.node_repo import NodeRepository
 from app.services.decision_service import DecisionService
 
 router = APIRouter(prefix="/decisions", tags=["decisions"])
@@ -21,10 +27,7 @@ router = APIRouter(prefix="/decisions", tags=["decisions"])
 
 def get_decision_service(db: AsyncSession = Depends(get_db)) -> DecisionService:
     """Dependency for decision service."""
-    decision_repo = DecisionRepository(db)
-    node_repo = NodeRepository(db)
-    event_repo = EventRepository(db)
-    return DecisionService(decision_repo, node_repo, event_repo)
+    return DecisionService(DecisionRepository(db), NodeRepository(db), EventRepository(db))
 
 
 @router.post("/", response_model=DecisionResponse, status_code=status.HTTP_201_CREATED)
@@ -35,6 +38,7 @@ async def make_decision(
     target_region: Optional[str] = None,
     target_tags: Optional[List[str]] = Query(None),
     service_name: Optional[str] = None,
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_WRITE)),
     service: DecisionService = Depends(get_decision_service),
 ):
     """Make a routing decision."""
@@ -54,6 +58,7 @@ async def make_decision(
 @router.get("/active/{ingress_path}", response_model=Optional[DecisionResponse])
 async def get_active_decision(
     ingress_path: str,
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_READ)),
     service: DecisionService = Depends(get_decision_service),
 ):
     """Get active decision for an ingress path."""
@@ -64,6 +69,7 @@ async def get_active_decision(
 async def failover(
     failed_node_id: str,
     ingress_path: Optional[str] = None,
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_WRITE)),
     service: DecisionService = Depends(get_decision_service),
 ):
     """Handle failover when a node fails."""
@@ -74,6 +80,7 @@ async def failover(
 async def list_decisions(
     decision_type: Optional[str] = None,
     limit: int = Query(50, ge=1, le=500),
+    _: AdminPrincipal = Depends(require_permissions(PERMISSION_NETWORK_READ)),
     db: AsyncSession = Depends(get_db),
 ):
     """List recent decisions."""

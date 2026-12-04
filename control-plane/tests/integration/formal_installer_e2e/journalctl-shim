@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unit=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -u) unit="${2:-}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+key="$(printf '%s\n' "$unit" | tr -c 'A-Za-z0-9_.-' '_')"
+tail -n 80 "/run/vpsagg-systemctl/$key.log" 2>/dev/null || true

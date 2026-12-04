@@ -1,0 +1,35 @@
+Match User fog-r-sa6400
+    AuthenticationMethods publickey
+    AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+    PubkeyAuthentication yes
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    AllowAgentForwarding no
+    AllowTcpForwarding remote
+    AllowStreamLocalForwarding no
+    GatewayPorts no
+    PermitOpen none
+    PermitListen 127.0.0.1:34182 127.0.0.1:34183
+    MaxSessions 0
+    PermitTunnel no
+    PermitTTY no
+    X11Forwarding no
+
+Match User fog-j-sa6400
+    AuthenticationMethods publickey
+    AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+    PubkeyAuthentication yes
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    AllowAgentForwarding no
+    AllowTcpForwarding local
+    AllowStreamLocalForwarding no
+    GatewayPorts no
+    PermitOpen 127.0.0.1:34183
+    PermitListen none
+    MaxSessions 0
+    PermitTunnel no
+    PermitTTY no
+    X11Forwarding no
+
+Match all

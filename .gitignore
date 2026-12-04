@@ -5,30 +5,75 @@
 
 # Local AI/tooling state
 .claude/
+.codex
 
 # Environment and secrets
 .env
 .env.*
 !.env.example
+deploy/headscale/config.yaml
 
-# Python
+# Python & tool caches
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
 .venv/
+.venv*/
 venv/
+
+# Local SQLite databases & runtime config
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+runtime-config/
 
 # Node / frontend build output
 frontend/node_modules/
 frontend/dist/
+frontend/test-results/
 
 # Logs and runtime artifacts
 *.log
 *.pid
 *.out
+.run/
+logs/
 
 # Archives and exports
 *.zip
+*.tar.gz
 
 # Local design/reference exports
 stitch_dashboard_mission_control/
+
+# Build output (Rust, desktop, Tauri) and bundled binaries
+rust/target/
+rust/dist/
+desktop/node_modules/
+desktop/dist/
+desktop/release/
+desktop/release-backup/
+desktop-tauri/src-tauri/target/
+desktop-tauri/src-tauri/gen/
+desktop-tauri/release/
+*.exe
+*.dmp
+
+# Local data and test evidence
+control-plane/data/
+acceptance/large-files/
+acceptance/evidence/
+
+# Keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*.db.bak*

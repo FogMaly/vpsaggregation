@@ -1,0 +1,60 @@
+# This compact template was checked against Headscale v0.29.2. Review it again
+# if a different image is selected, then copy it to config.yaml. The example
+# contains no real secrets.
+server_url: https://headscale.example.com
+listen_addr: 0.0.0.0:8080
+metrics_listen_addr: 127.0.0.1:9090
+grpc_listen_addr: 127.0.0.1:50443
+grpc_allow_insecure: false
+
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+    write_ahead_log: true
+
+policy:
+  mode: file
+  path: /etc/headscale/acl.hujson
+
+dns:
+  magic_dns: true
+  base_domain: tailnet.example.com
+  # Keep each device's existing resolver. Add only owned internal zones under
+  # nameservers.split after validating the resolver from every site.
+  override_local_dns: false
+  nameservers:
+    global: []
+    split: {}
+
+derp:
+  server:
+    enabled: false
+  urls:
+    - https://controlplane.tailscale.com/derpmap/default
+  paths: []
+  auto_update_enabled: true
+  update_frequency: 24h
+
+node:
+  # A reviewable default for newly created nodes. Existing nodes require an
+  # explicit, staged expiry update; changing this value does not revoke them.
+  # Verify the pinned Headscale release's tagged-node expiry semantics and run
+  # a periodic inventory/revocation job; expiry is not a replacement for an
+  # explicit disable, lost-device, or offboarding workflow.
+  expiry: 180d
+  ephemeral:
+    inactivity_timeout: 30m
+disable_check_updates: true
+
+log:
+  level: info
+  format: text

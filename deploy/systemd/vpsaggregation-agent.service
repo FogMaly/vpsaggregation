@@ -1,0 +1,18 @@
+[Unit]
+Description=VPSAggregation Node Agent
+Documentation=https://github.com/vpsaggregation/vpsaggregation
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/env python3 /usr/local/lib/vpsaggregation-agent/vpsagg_agent.py --config /etc/vpsaggregation-agent/config.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=20s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "-ra --strict-markers"
+testpaths = ["tests/unit", "tests/pytest", "tests/test_health_runtime.py"]
+pythonpath = ["."]
+markers = [
+    "database: requires an explicitly configured disposable test database",
+    "integration: starts local processes or HTTP servers",
+]

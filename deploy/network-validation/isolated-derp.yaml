@@ -1,0 +1,13 @@
+regions:
+  999:
+    regionid: 999
+    regioncode: isolated-unreachable
+    regionname: Isolated direct-path sentinel
+    nodes:
+      - name: isolated-unreachable-1
+        regionid: 999
+        hostname: derp.invalid
+        ipv4: 192.0.2.1
+        stunport: 0
+        stunonly: false
+        derpport: 443

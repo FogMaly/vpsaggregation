@@ -1,0 +1,19 @@
+# NOT DEPLOYABLE: the Rust agent has no remote exec / network probes / link reporting
+# and shares /etc/vpsaggregation-agent/config.json with the Python vpsagg_agent.py.
+# Keep running the Python agent (fogagent) on every node.
+[Unit]
+Description=FogNAS Rust Node Agent (Telemetry, Enrollment & Multi-Volume Capabilities)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/fognas-agent --config /etc/vpsaggregation-agent/config.json
+EnvironmentFile=-/etc/fognas/agent.env
+Restart=always
+RestartSec=5
+MemoryMax=64M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

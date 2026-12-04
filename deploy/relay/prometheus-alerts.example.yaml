@@ -1,0 +1,19 @@
+groups:
+  - name: vpsaggregation-relay
+    rules:
+      - alert: VPSAggregationDERPScrapeFailed
+        expr: up{job="derper-local"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Local DERP metrics endpoint is unavailable
+
+      - alert: VPSAggregationDERPProbeFailed
+        expr: up{job="derpprobe-local"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Local DERP protocol probe is unavailable
+

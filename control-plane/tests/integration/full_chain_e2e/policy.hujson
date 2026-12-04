@@ -1,0 +1,17 @@
+{
+  "groups": {
+    "group:tag-admins": ["tag-admin@"]
+  },
+  "tagOwners": {
+    "tag:quarantine": ["group:tag-admins"],
+    "tag:compute": ["group:tag-admins"],
+    "tag:storage": ["group:tag-admins"]
+  },
+  "grants": [
+    {
+      "src": ["tag:compute", "tag:storage"],
+      "dst": ["tag:compute", "tag:storage"],
+      "ip": ["tcp:18080", "icmp:*"]
+    }
+  ]
+}

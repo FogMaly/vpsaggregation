@@ -1,0 +1,16 @@
+# Replace the TLS server_name on each relay host. Both endpoints are loopback
+# only; do not publish DERP debug or derpprobe metrics to the Internet.
+scrape_configs:
+  - job_name: derper-local
+    scheme: https
+    metrics_path: /debug/varz
+    static_configs:
+      - targets: ["127.0.0.1:443"]
+    tls_config:
+      server_name: derp-tokyo-a.example.net
+
+  - job_name: derpprobe-local
+    metrics_path: /debug/varz
+    static_configs:
+      - targets: ["127.0.0.1:8030"]
+

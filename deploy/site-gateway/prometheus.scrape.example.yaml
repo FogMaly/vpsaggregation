@@ -1,0 +1,10 @@
+# The container binds health and metrics to host loopback only.
+scrape_configs:
+  - job_name: vpsaggregation-site-gateway
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:9002"]
+        labels:
+          site: site-a
+          gateway: site-a-gw1
+
