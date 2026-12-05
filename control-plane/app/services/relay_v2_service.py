@@ -15,6 +15,7 @@ Key properties:
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import os
 import re
@@ -27,6 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 _SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
+logger = logging.getLogger(__name__)
 
 
 class RelayV2ValidationError(ValueError):
@@ -336,6 +338,7 @@ class RelayV2Fetch:
     source_path: str
     target_folder: Optional[str] = None
     initiated_by: Optional[str] = None
+    allowed_pull_prefixes: Optional[list[str]] = None
     status: str = "queued"  # queued -> claimed -> sending -> landed | failed
     created_at: datetime = field(default_factory=datetime.utcnow)
     claimed_at: Optional[datetime] = None
@@ -347,7 +350,7 @@ class RelayV2Fetch:
     max_attempts: int = 2
 
     def source_payload(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "fetch_id": self.fetch_id,
             "transfer_job_id": self.fetch_id,
             "content_hash": self.content_hash,
@@ -358,6 +361,9 @@ class RelayV2Fetch:
             "target_node_id": self.requester_node_id,
             "target_folder": self.target_folder,
         }
+        if self.allowed_pull_prefixes is not None:
+            out["allowed_pull_prefixes"] = list(self.allowed_pull_prefixes)
+        return out
 
 
 def build_chunk_routes(
@@ -855,6 +861,7 @@ class RelayV2SessionStore:
         source_path: str,
         target_folder: Optional[str] = None,
         initiated_by: Optional[str] = None,
+        allowed_pull_prefixes: Optional[list[str]] = None,
     ) -> RelayV2Fetch:
         now = datetime.utcnow()
         self._reap_fetches(now)
@@ -868,6 +875,7 @@ class RelayV2SessionStore:
             source_path=source_path,
             target_folder=target_folder,
             initiated_by=initiated_by,
+            allowed_pull_prefixes=list(allowed_pull_prefixes) if allowed_pull_prefixes is not None else None,
             created_at=now,
         )
         with self._lock:
@@ -1087,28 +1095,35 @@ class RelayRuntimePolicy:
             self._hydrated = True
 
     def hydrate_from_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Restore persisted global policy overrides loaded from the control-plane database."""
+        """Restore persisted explicit policy overrides loaded from the control-plane database."""
         with self._lock:
             self._hydrated = True
             if self._overrides:
                 # In-process updates already happened before hydration completed; keep newer values.
                 return self._snapshot_unlocked()
-            if isinstance(payload.get("default_provider_parallelism_cap"), (int, float)):
+            # Prefer explicit `"overrides"` map so un-overridden fields continue to follow env defaults.
+            source = payload.get("overrides") if isinstance(payload.get("overrides"), dict) else payload
+            if isinstance(source.get("default_provider_parallelism_cap"), (int, float)):
                 self._overrides["default_provider_parallelism_cap"] = max(
-                    1, min(16, int(payload["default_provider_parallelism_cap"]))
+                    1, min(16, int(source["default_provider_parallelism_cap"]))
                 )
-            if isinstance(payload.get("default_max_providers"), (int, float)):
+            if isinstance(source.get("default_max_providers"), (int, float)):
                 self._overrides["default_max_providers"] = max(
-                    1, min(32, int(payload["default_max_providers"]))
+                    1, min(32, int(source["default_max_providers"]))
                 )
-            if isinstance(payload.get("default_tail_mirror_ratio"), (int, float)):
+            if isinstance(source.get("default_tail_mirror_ratio"), (int, float)):
                 self._overrides["default_tail_mirror_ratio"] = max(
-                    0.0, min(0.25, float(payload["default_tail_mirror_ratio"]))
+                    0.0, min(0.25, float(source["default_tail_mirror_ratio"]))
                 )
-            gl = payload.get("global_rate_limit_mbps")
+            gl = source.get("global_rate_limit_mbps")
             if isinstance(gl, (int, float)) and float(gl) > 0:
                 self._overrides["global_rate_limit_mbps"] = max(1.0, float(gl))
             return self._snapshot_unlocked()
+
+    def overrides_snapshot(self) -> dict[str, Any]:
+        """Return only explicitly overridden policy fields (excludes env-var defaults)."""
+        with self._lock:
+            return dict(self._overrides)
 
     def _snapshot_unlocked(self) -> dict[str, Any]:
         ov = self._overrides
@@ -1185,8 +1200,12 @@ async def ensure_relay_policy_hydrated(session) -> dict[str, Any]:
             parsed = _json.loads(row.payload_json)
             if isinstance(parsed, dict):
                 return relay_v2_policy.hydrate_from_payload(parsed)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "Failed to hydrate persisted global relay policy from database; will retry on next request: %s",
+            exc,
+        )
+        return relay_v2_policy.snapshot()
     relay_v2_policy.mark_hydrated()
     return relay_v2_policy.snapshot()
 

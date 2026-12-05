@@ -513,6 +513,10 @@ pub struct RelayV2FetchJob {
     pub target_node_id: Option<String>,
     #[serde(default)]
     pub target_folder: Option<String>,
+    /// Optional subdirectory pull allowlist enforced on the canonicalized real path
+    /// for cross-client pulls (blocks intra-volume symlink escapes).
+    #[serde(default)]
+    pub allowed_pull_prefixes: Option<Vec<String>>,
 }
 
 /// Platform -> client command item (`GET /api/clients/self/commands/next`).

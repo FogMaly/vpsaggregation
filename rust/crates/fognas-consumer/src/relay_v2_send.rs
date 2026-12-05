@@ -1155,6 +1155,7 @@ fn resolve_fetch_source_checked(
     source_path: &str,
     expected_size_bytes: Option<u64>,
     allowed_roots: &[PathBuf],
+    allowed_pull_prefixes: Option<&[String]>,
 ) -> Result<(PathBuf, u64), String> {
     let raw = std::path::Path::new(source_path);
     if !raw.is_absolute() {
@@ -1169,6 +1170,21 @@ fn resolve_fetch_source_checked(
         .any(|root| real.starts_with(&root));
     if !inside {
         return Err("source_outside_storage_roots".into());
+    }
+    // For cross-client pulls, also verify the canonicalized target stays inside the
+    // source's configured pull allowlist prefixes (blocks intra-volume symlink escapes).
+    if let Some(prefixes) = allowed_pull_prefixes {
+        let allowed_by_pull = prefixes.iter().any(|prefix| {
+            if prefix == "*" {
+                return true;
+            }
+            std::fs::canonicalize(prefix)
+                .map(|canon_prefix| real.starts_with(&canon_prefix))
+                .unwrap_or(false)
+        });
+        if !allowed_by_pull {
+            return Err("source_outside_pull_allowlist".into());
+        }
     }
     let meta = std::fs::metadata(&real).map_err(|_| "source_file_missing".to_string())?;
     if !meta.is_file() {
@@ -1188,7 +1204,7 @@ fn resolve_fetch_source_checked(
 
 #[cfg(test)]
 fn resolve_fetch_source(source_path: &str, size_bytes: u64, allowed_roots: &[PathBuf]) -> Result<PathBuf, String> {
-    resolve_fetch_source_checked(source_path, Some(size_bytes), allowed_roots).map(|(p, _)| p)
+    resolve_fetch_source_checked(source_path, Some(size_bytes), allowed_roots, None).map(|(p, _)| p)
 }
 
 fn hash_local_file_sync(path: &std::path::Path) -> anyhow::Result<(String, String)> {
@@ -1229,7 +1245,12 @@ pub async fn serve_relay_v2_fetch_shared(
     shared_pool: Option<Arc<RelayV2SendPool>>,
 ) -> anyhow::Result<()> {
     let expected_size = (job.size_bytes > 0).then_some(job.size_bytes);
-    let (path, actual_size) = match resolve_fetch_source_checked(&job.source_path, expected_size, allowed_roots) {
+    let (path, actual_size) = match resolve_fetch_source_checked(
+        &job.source_path,
+        expected_size,
+        allowed_roots,
+        job.allowed_pull_prefixes.as_deref(),
+    ) {
         Ok(found) => found,
         Err(reason) => {
             control.fail_relay_v2_fetch(&job.fetch_id, &reason).await?;
@@ -1438,14 +1459,61 @@ mod tests {
         );
         // D7 transfers omit pre-computed size (size_bytes=0 / None): resolved size is discovered
         assert_eq!(
-            resolve_fetch_source_checked(good.to_str().unwrap(), None, &roots).unwrap(),
+            resolve_fetch_source_checked(good.to_str().unwrap(), None, &roots, None).unwrap(),
             (std::fs::canonicalize(&good).unwrap(), 5)
         );
         let empty = root.path().join("empty.bin");
         std::fs::write(&empty, b"").unwrap();
         assert_eq!(
-            resolve_fetch_source_checked(empty.to_str().unwrap(), None, &roots).unwrap_err(),
+            resolve_fetch_source_checked(empty.to_str().unwrap(), None, &roots, None).unwrap_err(),
             "source_file_empty"
         );
+
+        // Cross-client pull allowlist must also enforce canonicalized target (blocks intra-volume symlinks)
+        let shared_dir = root.path().join("shared");
+        let private_dir = root.path().join("private");
+        std::fs::create_dir_all(&shared_dir).unwrap();
+        std::fs::create_dir_all(&private_dir).unwrap();
+        let shared_file = shared_dir.join("ok.bin");
+        let private_file = private_dir.join("secret.bin");
+        std::fs::write(&shared_file, b"public").unwrap();
+        std::fs::write(&private_file, b"secret").unwrap();
+        let pull_prefixes = vec![shared_dir.to_string_lossy().to_string()];
+
+        assert_eq!(
+            resolve_fetch_source_checked(
+                shared_file.to_str().unwrap(),
+                None,
+                &roots,
+                Some(&pull_prefixes),
+            )
+            .unwrap(),
+            (std::fs::canonicalize(&shared_file).unwrap(), 6)
+        );
+        assert_eq!(
+            resolve_fetch_source_checked(
+                private_file.to_str().unwrap(),
+                None,
+                &roots,
+                Some(&pull_prefixes),
+            )
+            .unwrap_err(),
+            "source_outside_pull_allowlist"
+        );
+        #[cfg(unix)]
+        {
+            let evil_link = shared_dir.join("leak.bin");
+            std::os::unix::fs::symlink(&private_file, &evil_link).unwrap();
+            assert_eq!(
+                resolve_fetch_source_checked(
+                    evil_link.to_str().unwrap(),
+                    None,
+                    &roots,
+                    Some(&pull_prefixes),
+                )
+                .unwrap_err(),
+                "source_outside_pull_allowlist"
+            );
+        }
     }
 }

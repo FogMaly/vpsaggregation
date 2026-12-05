@@ -247,6 +247,7 @@ async def update_global_relay_policy(
     principal: AdminPrincipal = Depends(require_permissions(PERMISSION_TRANSFER_WRITE)),
     session: AsyncSession = Depends(get_db),
 ):
+    await ensure_relay_policy_hydrated(session)
     updated = relay_v2_policy.update(
         default_provider_parallelism_cap=payload.default_provider_parallelism_cap,
         default_max_providers=payload.default_max_providers,
@@ -259,7 +260,7 @@ async def update_global_relay_policy(
         event_type=EventType.RELAY_POLICY_UPDATED,
         source=principal.actor_id,
         target="global",
-        payload=updated,
+        payload={**updated, "overrides": relay_v2_policy.overrides_snapshot()},
     )
     await session.commit()
     return updated

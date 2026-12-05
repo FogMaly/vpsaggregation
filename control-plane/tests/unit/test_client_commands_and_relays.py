@@ -558,13 +558,30 @@ async def test_cross_client_pull_allowlist_and_admin_drain_protection(mutual_env
         assert r.status_code == 403, f"Expected 403 for {bad_path}, got {r.status_code}: {r.text}"
         assert r.json()["detail"]["code"] == "pull_path_not_in_allowlist"
 
-    # Path inside allowlist succeeds
+    # Path inside allowlist succeeds and carries allowed_pull_prefixes to the source client
     ok_pull = await client.post(
         "/api/clients/self/transfers",
         headers=b_h,
         json={"source_node_id": NAS_A, "target_node_id": CLIENT_B, "source_path": "/volume3/shared/ok.bin"},
     )
     assert ok_pull.status_code == 201, ok_pull.text
+    pull_jid = ok_pull.json()["fetch_id"]
+
+    # Admin-initiated transfer omits allowed_pull_prefixes (not restricted to cross-client pull allowlist)
+    adm_tr = await client.post(
+        "/api/relay-v2/transfers",
+        headers=admin_h,
+        json={"source_node_id": NAS_A, "target_node_id": CLIENT_B, "source_path": "/volume3/private/admin.bin"},
+    )
+    assert adm_tr.status_code == 201, adm_tr.text
+    adm_jid = adm_tr.json()["fetch_id"]
+
+    claimed_jobs = (
+        await client.get("/api/relay-v2/send-pending", headers=nas_h, params={"consumer_id": NAS_A, "limit": 10})
+    ).json()
+    by_id = {j["fetch_id"]: j for j in claimed_jobs}
+    assert by_id[pull_jid].get("allowed_pull_prefixes") == ["/volume3/shared"]
+    assert "allowed_pull_prefixes" not in by_id[adm_jid]
 
     # #9: Admin drains RELAY_1 -> client cannot undrain it, admin can
     d_adm = await client.post(f"/api/relays/{RELAY_1}/drain", headers=admin_h, json={"reason": "maintenance"})
@@ -681,3 +698,50 @@ async def test_global_policy_persists_and_enforces_rate_limits_and_live_provider
         assert prov0["rate_limit_mbps"] == 45.0
     else:
         assert prov0["rate_limit_mbps"] == 80.0
+
+
+def test_relay_v2_routers_have_no_duplicate_method_paths() -> None:
+    """Guard against accidentally registering the same (method, path) twice."""
+    for router_obj in (relay_v2_routes.router, relay_v2_routes.legacy_router):
+        seen: set[tuple[str, str]] = set()
+        for route in router_obj.routes:
+            methods = getattr(route, "methods", None) or set()
+            path = getattr(route, "path", "")
+            for m in methods:
+                key = (m, path)
+                assert key not in seen, f"Duplicate route registered: {key}"
+                seen.add(key)
+
+
+@pytest.mark.asyncio
+async def test_policy_persists_only_explicit_overrides_and_retries_after_db_error(
+    mutual_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un-overridden env defaults must remain dynamic after restart, and DB errors must not lock out retry."""
+    from app.services.relay_v2_service import ensure_relay_policy_hydrated, relay_v2_policy
+
+    client, _, _ = mutual_env
+    admin_h = {"X-API-Key": ADMIN_KEY}
+
+    # Only override global_rate_limit_mbps; leave default_max_providers & parallelism to env defaults
+    monkeypatch.setenv("CP_RELAY_V2_MAX_PROVIDERS", "8")
+    r = await client.patch("/api/relays/policy", headers=admin_h, json={"global_rate_limit_mbps": 120.0})
+    assert r.status_code == 200 and r.json()["default_max_providers"] == 8
+
+    # Simulate restart with an updated env var: un-overridden default_max_providers must pick up 12
+    relay_v2_policy.clear()
+    monkeypatch.setenv("CP_RELAY_V2_MAX_PROVIDERS", "12")
+
+    # First, simulate a transient DB error during hydration -> must NOT lock is_hydrated=True
+    class _BrokenSession:
+        async def execute(self, *_a, **_kw):
+            raise RuntimeError("transient db error")
+
+    fallback = await ensure_relay_policy_hydrated(_BrokenSession())
+    assert fallback["global_rate_limit_mbps"] is None
+    assert not relay_v2_policy.is_hydrated(), "Transient DB failure must not lock out future hydration"
+
+    # Once DB recovers, hydration succeeds: restores explicit rate limit AND honors new env default 12
+    recovered = (await client.get("/api/relays/policy", headers=admin_h)).json()
+    assert recovered["global_rate_limit_mbps"] == 120.0
+    assert recovered["default_max_providers"] == 12

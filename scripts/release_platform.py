@@ -33,7 +33,7 @@ DEFAULT_CONTROL_HOST = "154.40.36.86"
 EXPECTED_SCHEMA_REVISION = "20261205_0053"
 ROLLBACK_SCHEMA_REVISION = "20261203_0052"
 DEFAULT_EXPECTED_PROVIDER_SHA256 = (
-    "6845d8fc9bf6296ae93eed83b104fc0b18893d488b14c6dca3c8dea1143d4ae8"
+    "11fdec89c5378f4c177719ddee720dbd6aca6e716dfece0498247e15583a92ff"
 )
 IDLE_ACTIVITY_PATTERN = (
     r"relay-v2/(init|[^/\s?]+/(chunks-ready|complete)|transfers/[^/\s?]+/(start|heartbeat))\b"
@@ -263,22 +263,27 @@ if env_file.is_file():
 
 terminal_states = {"landed", "completed", "failed", "cancelled", "expired"}
 active_sessions = []
-if api_key:
-    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request(
-        "http://127.0.0.1:34011/api/relay-v2/sessions",
-        headers={"X-API-Key": api_key},
+if not api_key:
+    print(
+        "ERROR: CP_API_API_KEYS missing in /opt/vpsaggregation/.env; refusing to skip live /api/relay-v2/sessions idle check",
+        file=sys.stderr,
     )
-    try:
-        with op.open(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        for sess in data.get("sessions", []):
-            st = str(sess.get("status") or "").lower()
-            if st not in terminal_states:
-                active_sessions.append(f"{sess.get('transfer_id')}:{st}")
-    except Exception as exc:
-        print(f"ERROR: failed to query live /api/relay-v2/sessions for idle gate: {exc}", file=sys.stderr)
-        sys.exit(4)
+    sys.exit(4)
+op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+req = urllib.request.Request(
+    "http://127.0.0.1:34011/api/relay-v2/sessions",
+    headers={"X-API-Key": api_key},
+)
+try:
+    with op.open(req, timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    for sess in data.get("sessions", []):
+        st = str(sess.get("status") or "").lower()
+        if st not in terminal_states:
+            active_sessions.append(f"{sess.get('transfer_id')}:{st}")
+except Exception as exc:
+    print(f"ERROR: failed to query live /api/relay-v2/sessions for idle gate: {exc}", file=sys.stderr)
+    sys.exit(4)
 
 print(f"IDLE_CHECK journal_hits={len(j_hits)} nginx_hits={len(n_hits)} active_sessions={len(active_sessions)}")
 if j_hits or n_hits or active_sessions:

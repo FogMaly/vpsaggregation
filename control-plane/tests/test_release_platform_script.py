@@ -58,4 +58,6 @@ def test_rendered_remote_script_uses_live_sessions_not_retired_download_plans():
     )
     assert "SELECT count(*) FROM download_plans" not in rendered
     assert "http://127.0.0.1:34011/api/relay-v2/sessions" in rendered
+    assert "if not api_key:" in rendered
+    assert "CP_API_API_KEYS missing in /opt/vpsaggregation/.env" in rendered
     assert repr(mod.IDLE_ACTIVITY_PATTERN) in rendered

@@ -51,6 +51,7 @@ from app.repositories.node_repo import NodeRepository
 from app.services.client_control_service import (
     check_client_pull_allowed,
     parse_client_policy,
+    parse_client_pull_policy,
     record_control_event,
 )
 from app.services.relay_v2_service import (
@@ -761,6 +762,7 @@ async def create_client_transfer_job(
 
     # Cross-client pull protection (#5): another client pulling files from `src_node`
     # must satisfy `src_node`'s `allowed_pull_prefixes` / `allowed_pull_requesters` policy.
+    effective_pull_prefixes: Optional[list[str]] = None
     if actor.startswith("node:") and actor != f"node:{src_id}":
         requester_id = actor.removeprefix("node:")
         deny_code = check_client_pull_allowed(
@@ -776,6 +778,9 @@ async def create_client_transfer_job(
                     "message": f"Cross-client pull from {src_id} denied by source pull policy ({deny_code})",
                 },
             )
+        pull_prefixes, _ = parse_client_pull_policy(src_node.tags)
+        if "*" not in pull_prefixes:
+            effective_pull_prefixes = list(pull_prefixes)
 
     if not relay_v2_store.consumer_online(src_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="source_relay_v2_offline")
@@ -794,6 +799,7 @@ async def create_client_transfer_job(
         source_path=clean_path,
         target_folder=target_folder,
         initiated_by=actor,
+        allowed_pull_prefixes=effective_pull_prefixes,
     )
     await record_control_event(
         session,
@@ -1211,29 +1217,6 @@ def _register_routes(target_router: APIRouter) -> None:
             if principal.node_id == sess.target_node_id:
                 relay_v2_store.note_consumer_poll(principal.node_id)
         res = relay_v2_store.get_ready_chunks(transfer_id, after=after)
-        if res is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 session not found")
-        return res
-
-    @target_router.post("/{transfer_id}/chunks-acked")
-    async def report_relay_v2_chunks_acked(
-        transfer_id: str,
-        payload: RelayV2ChunksAckedRequest,
-        principal: TransferRoutePrincipal = Depends(
-            require_admin_or_direct_node(PERMISSION_TRANSFER_WRITE)
-        ),
-    ):
-        """Receiver acknowledges chunk indices already downloaded & staged locally."""
-        sess = relay_v2_store.get(transfer_id)
-        if sess is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 session not found")
-        if isinstance(principal, NodePrincipal) and not principal.is_admin:
-            if principal.node_id != sess.target_node_id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Only target client may acknowledge downloaded chunks",
-                )
-        res = relay_v2_store.record_acked_chunks(transfer_id, payload.chunk_indices)
         if res is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 session not found")
         return res
