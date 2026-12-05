@@ -44,14 +44,19 @@ from app.core.node_egress_policy import node_egress_rejection
 from app.core.node_tier_policy import is_premium_node, parse_node_tier_policy
 from app.core.principal import NodePrincipal
 from app.core.rbac import PERMISSION_TRANSFER_READ, PERMISSION_TRANSFER_WRITE
-from app.models.data_plane import NodeDataPlaneStatusORM, ProviderInventoryORM
+from app.models.data_plane import NodeDataPlaneStatusORM
 from app.models.node import NodeORM
 from app.repositories.data_plane_status_repo import DataPlaneStatusRepository
 from app.repositories.node_repo import NodeRepository
-from app.services.client_control_service import parse_client_policy, record_control_event
+from app.services.client_control_service import (
+    check_client_pull_allowed,
+    parse_client_policy,
+    record_control_event,
+)
 from app.services.relay_v2_service import (
     RelayV2ProviderBinding,
     RelayV2ValidationError,
+    ensure_relay_policy_hydrated,
     normalize_content_hash,
     relay_v2_init_locks,
     relay_v2_policy,
@@ -219,13 +224,24 @@ def _provider_http_json(
         return int(exc.code), parsed if isinstance(parsed, dict) else {"error": str(exc)}
 
 
+def _configured_provider_port(node: NodeORM) -> int:
+    for token in _csv_tokens(getattr(node, "tags", None)):
+        if token.startswith("provider_port="):
+            raw = token.split("=", 1)[1].strip()
+            if raw.isdigit():
+                port = int(raw)
+                if 1 <= port <= 65535:
+                    return port
+    return int(getattr(settings.transfer, "desktop_upload_provider_tls_port", 18444))
+
+
 def _resolve_provider_base_url(
     node: NodeORM,
-    latest_endpoint_hint: Optional[str] = None,
+    live_endpoint: Optional[str] = None,
 ) -> Optional[str]:
     allow_loopback_http = settings.environment in {"local", "test"}
-    if latest_endpoint_hint:
-        hint = str(latest_endpoint_hint).strip()
+    if live_endpoint:
+        hint = str(live_endpoint).strip()
         if is_authorized_provider_endpoint_for_node(
             hint,
             node_ip=node.ip_address,
@@ -243,7 +259,7 @@ def _resolve_provider_base_url(
     ip = str(node.ip_address or "").strip()
     if not ip:
         return None
-    port = int(getattr(settings.transfer, "desktop_upload_provider_tls_port", 18444))
+    port = _configured_provider_port(node)
     host_authority = f"[{ip}]" if ":" in ip and not ip.startswith("[") else ip
     candidate = f"https://{host_authority}:{port}"
     if not is_authorized_provider_endpoint_for_node(
@@ -256,16 +272,16 @@ def _resolve_provider_base_url(
 
 
 def _resolve_routable_provider_base_url(
-    node: NodeORM, latest_endpoint_hint: Optional[str]
+    node: NodeORM, live_endpoint: Optional[str]
 ) -> Optional[str]:
     if "reverse_relay" in _csv_tokens(node.tags):
         try:
             return reverse_relay_base(settings.data_plane.reverse_relay_origin, node.node_id)
         except ValueError:
             return None
-    if latest_endpoint_hint and has_reverse_relay_path(latest_endpoint_hint):
+    if live_endpoint and has_reverse_relay_path(live_endpoint):
         return None
-    return _resolve_provider_base_url(node, latest_endpoint_hint)
+    return _resolve_provider_base_url(node, live_endpoint)
 
 
 def _probe_provider_relay_v2_capable_uncached(base_url: str, timeout: float) -> bool:
@@ -345,20 +361,8 @@ async def _select_relay_v2_providers(
     if not dp_by_node:
         return []
 
-    inv_stmt = (
-        select(ProviderInventoryORM)
-        .where(
-            ProviderInventoryORM.provider_id.in_(list(dp_by_node)),
-            ProviderInventoryORM.endpoint_hint.is_not(None),
-        )
-        .order_by(ProviderInventoryORM.updated_at.desc(), ProviderInventoryORM.id.desc())
-    )
-    latest_hint: dict[str, str] = {}
-    for inv in (await session.execute(inv_stmt)).scalars().all():
-        if inv.provider_id not in latest_hint and inv.endpoint_hint:
-            latest_hint[inv.provider_id] = str(inv.endpoint_hint)
-
     default_par = relay_v2_policy.snapshot()["default_provider_parallelism_cap"]
+    endpoint_ttl = max(stale_after * 2, 180)
     cred_mgr = NodeCredentialManager()
     candidates: list[dict[str, Any]] = []
     for node in nodes:
@@ -367,7 +371,12 @@ async def _select_relay_v2_providers(
         policy = parse_node_tier_policy(node)
         if is_premium_node(node, policy) or policy.quota_exhausted:
             continue
-        base_url = _resolve_routable_provider_base_url(node, latest_hint.get(node.node_id))
+        live_endpoint = relay_v2_store.get_provider_endpoint(
+            node.node_id,
+            max_age_seconds=endpoint_ttl,
+            now=now,
+        )
+        base_url = _resolve_routable_provider_base_url(node, live_endpoint)
         if not base_url:
             continue
         try:
@@ -388,7 +397,17 @@ async def _select_relay_v2_providers(
             or 0.0
         )
         effective_bw = raw_bw if raw_bw > 0.0 else 500.0
+        raw_rate_limit = getattr(node, "relay_rate_limit_mbps", None)
+        node_rate_limit = (
+            float(raw_rate_limit)
+            if isinstance(raw_rate_limit, (int, float)) and float(raw_rate_limit) > 0.0
+            else None
+        )
+        if node_rate_limit is not None:
+            effective_bw = min(effective_bw, node_rate_limit)
         perf_score = relay_v2_store.provider_score(node.node_id, effective_bw, now=now)
+        if node_rate_limit is not None:
+            perf_score = min(perf_score, node_rate_limit * 20.0)
         raw_rtt = getattr(node, "rtt_ms", None)
         rtt_bucket = int(float(raw_rtt) // 150.0) if isinstance(raw_rtt, (int, float)) and raw_rtt > 0 else 2
         node_par = getattr(node, "relay_parallelism_cap", None)
@@ -405,6 +424,7 @@ async def _select_relay_v2_providers(
                 "bw": effective_bw,
                 "score": perf_score,
                 "parallelism_cap": par_cap,
+                "rate_limit_mbps": node_rate_limit,
             }
         )
 
@@ -484,6 +504,10 @@ class RelayV2ChunksReadyRequest(BaseModel):
     provider_stats: dict[str, RelayV2ProviderStat] = Field(default_factory=dict)
 
 
+class RelayV2ChunksAckedRequest(BaseModel):
+    chunk_indices: list[int] = Field(default_factory=list, max_length=4096)
+
+
 class RelayV2InitRequest(BaseModel):
     file_name: str = Field(..., min_length=1, max_length=255)
     size_bytes: int = Field(..., ge=1, le=500 * 1024**3)
@@ -493,8 +517,8 @@ class RelayV2InitRequest(BaseModel):
     target_node_id: Optional[str] = Field(default=None, max_length=64)
     target_folder: Optional[str] = Field(default=None, max_length=255)
     is_micro_bundle: bool = Field(default=False)
-    tail_mirror_ratio: float = Field(default=0.10, ge=0.0, le=0.25)
-    max_providers: int = Field(default=8, ge=1, le=64)
+    tail_mirror_ratio: Optional[float] = Field(default=None, ge=0.0, le=0.25)
+    max_providers: Optional[int] = Field(default=None, ge=1, le=64)
     dynamic_routing: bool = Field(default=False)
     dedup_in_flight: bool = Field(default=False)
 
@@ -556,8 +580,8 @@ class RelayV2TransferStartRequest(BaseModel):
     file_name: Optional[str] = Field(default=None, min_length=1, max_length=255)
     chunk_size: Optional[int] = Field(default=None, ge=256 * 1024, le=16 * 1024 * 1024)
     blake3_hash: Optional[str] = Field(default=None, max_length=128)
-    tail_mirror_ratio: float = Field(default=0.10, ge=0.0, le=0.25)
-    max_providers: int = Field(default=8, ge=1, le=64)
+    tail_mirror_ratio: Optional[float] = Field(default=None, ge=0.0, le=0.25)
+    max_providers: Optional[int] = Field(default=None, ge=1, le=64)
     dynamic_routing: bool = Field(default=False)
 
 
@@ -577,15 +601,29 @@ async def _open_relay_v2_session(
     target_node_id: str,
     target_folder: Optional[str],
     is_micro_bundle: bool,
-    tail_mirror_ratio: float,
-    max_providers: int,
+    tail_mirror_ratio: Optional[float],
+    max_providers: Optional[int],
     fetch_id: Optional[str] = None,
     dynamic_routing: bool = False,
 ):
-    """Pick relay providers, mint per-capability tokens and register a live relay-v2 session."""
+    """Pick relay providers, enforce global/per-node concurrency & rate policies, mint tokens, and open session."""
+    policy_snap = await ensure_relay_policy_hydrated(session)
+    policy_max_prov = int(policy_snap["default_max_providers"])
+    effective_max_providers = (
+        min(int(max_providers), policy_max_prov)
+        if max_providers is not None
+        else policy_max_prov
+    )
+    effective_tail_ratio = (
+        float(tail_mirror_ratio)
+        if tail_mirror_ratio is not None
+        else float(policy_snap["default_tail_mirror_ratio"])
+    )
+    global_rate_limit = policy_snap.get("global_rate_limit_mbps")
+
     selected = await _select_relay_v2_providers(
         session,
-        desired_count=max_providers,
+        desired_count=max(1, effective_max_providers),
         size_bytes=size_bytes,
     )
     if not selected:
@@ -593,6 +631,12 @@ async def _open_relay_v2_session(
             status_code=status.HTTP_409_CONFLICT,
             detail="no_relay_v2_providers",
         )
+
+    per_provider_global_share = (
+        max(1.0, float(global_rate_limit) / len(selected))
+        if isinstance(global_rate_limit, (int, float)) and float(global_rate_limit) > 0.0
+        else None
+    )
 
     transfer_id = f"r2_{secrets.token_hex(10)}"
     ttl_seconds = relay_v2_ttl_seconds(size_bytes)
@@ -623,6 +667,14 @@ async def _open_relay_v2_session(
             content_hash=content_hash,
             ttl_seconds=ttl_seconds,
         )
+        node_limit = prov.get("rate_limit_mbps")
+        effective_rate: Optional[float] = None
+        if node_limit is not None and per_provider_global_share is not None:
+            effective_rate = round(min(float(node_limit), per_provider_global_share), 2)
+        elif node_limit is not None:
+            effective_rate = round(float(node_limit), 2)
+        elif per_provider_global_share is not None:
+            effective_rate = round(per_provider_global_share, 2)
         bindings.append(
             RelayV2ProviderBinding(
                 provider_id=prov["node_id"],
@@ -632,6 +684,7 @@ async def _open_relay_v2_session(
                 relay_get_token=get_tok,
                 relay_ack_token=ack_tok,
                 expires_at=expires_iso,
+                rate_limit_mbps=effective_rate,
             )
         )
 
@@ -656,7 +709,7 @@ async def _open_relay_v2_session(
         target_folder=target_folder,
         is_micro_bundle=is_micro_bundle,
         providers=bindings,
-        tail_mirror_ratio=tail_mirror_ratio,
+        tail_mirror_ratio=effective_tail_ratio,
         ttl_seconds=ttl_seconds,
         transfer_id=transfer_id,
         fetch_id=fetch_id,
@@ -705,6 +758,24 @@ async def create_client_transfer_job(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Both source and target must be registered platform clients",
         )
+
+    # Cross-client pull protection (#5): another client pulling files from `src_node`
+    # must satisfy `src_node`'s `allowed_pull_prefixes` / `allowed_pull_requesters` policy.
+    if actor.startswith("node:") and actor != f"node:{src_id}":
+        requester_id = actor.removeprefix("node:")
+        deny_code = check_client_pull_allowed(
+            src_node.tags,
+            requester_node_id=requester_id,
+            source_path=clean_path,
+        )
+        if deny_code is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": deny_code,
+                    "message": f"Cross-client pull from {src_id} denied by source pull policy ({deny_code})",
+                },
+            )
 
     if not relay_v2_store.consumer_online(src_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="source_relay_v2_offline")
@@ -985,6 +1056,26 @@ def _register_routes(target_router: APIRouter) -> None:
         relay_v2_store.start_fetch(fetch_id, r2_session.transfer_id)
         return r2_session.uploader_payload()
 
+    @target_router.post("/transfers/{fetch_id}/heartbeat")
+    async def heartbeat_relay_v2_transfer(
+        fetch_id: str,
+        principal: TransferRoutePrincipal = Depends(
+            require_admin_or_direct_node(PERMISSION_TRANSFER_WRITE)
+        ),
+    ):
+        """Source client keeps a claimed transfer alive while hashing a large local file."""
+        fetch = relay_v2_store.get_fetch(fetch_id)
+        if fetch is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 transfer not found")
+        _require_transfer_party(principal, fetch, source_only=True)
+        if fetch.status != "claimed":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"transfer_not_claimed: {fetch.status}",
+            )
+        relay_v2_store.heartbeat_fetch(fetch_id)
+        return relay_v2_store.fetch_status_payload(fetch_id)
+
     @target_router.post("/transfers/{fetch_id}/fail")
     @target_router.post("/fetch/{fetch_id}/fail", include_in_schema=False)
     async def fail_relay_v2_transfer(
@@ -1076,6 +1167,29 @@ def _register_routes(target_router: APIRouter) -> None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 session not found")
         return res
 
+    @target_router.post("/{transfer_id}/chunks-acked")
+    async def report_relay_v2_chunks_acked(
+        transfer_id: str,
+        payload: RelayV2ChunksAckedRequest,
+        principal: TransferRoutePrincipal = Depends(
+            require_admin_or_direct_node(PERMISSION_TRANSFER_WRITE)
+        ),
+    ):
+        """Receiver acknowledges chunk indices already downloaded & staged locally."""
+        sess = relay_v2_store.get(transfer_id)
+        if sess is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 session not found")
+        if isinstance(principal, NodePrincipal) and not principal.is_admin:
+            if principal.node_id != sess.target_node_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only target client may acknowledge downloaded chunks",
+                )
+        res = relay_v2_store.record_acked_chunks(transfer_id, payload.chunk_indices)
+        if res is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 session not found")
+        return res
+
     @target_router.get("/{transfer_id}/chunks-ready")
     async def get_relay_v2_chunks_ready(
         transfer_id: str,
@@ -1097,6 +1211,29 @@ def _register_routes(target_router: APIRouter) -> None:
             if principal.node_id == sess.target_node_id:
                 relay_v2_store.note_consumer_poll(principal.node_id)
         res = relay_v2_store.get_ready_chunks(transfer_id, after=after)
+        if res is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 session not found")
+        return res
+
+    @target_router.post("/{transfer_id}/chunks-acked")
+    async def report_relay_v2_chunks_acked(
+        transfer_id: str,
+        payload: RelayV2ChunksAckedRequest,
+        principal: TransferRoutePrincipal = Depends(
+            require_admin_or_direct_node(PERMISSION_TRANSFER_WRITE)
+        ),
+    ):
+        """Receiver acknowledges chunk indices already downloaded & staged locally."""
+        sess = relay_v2_store.get(transfer_id)
+        if sess is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 session not found")
+        if isinstance(principal, NodePrincipal) and not principal.is_admin:
+            if principal.node_id != sess.target_node_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only target client may acknowledge downloaded chunks",
+                )
+        res = relay_v2_store.record_acked_chunks(transfer_id, payload.chunk_indices)
         if res is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay v2 session not found")
         return res

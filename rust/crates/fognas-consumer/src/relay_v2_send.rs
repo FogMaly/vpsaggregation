@@ -354,9 +354,11 @@ struct DynamicPushState {
     fatal_error: Option<String>,
     providers: HashMap<String, ProviderPushPerf>,
     /// Primary chunks pushed to each provider; if that provider is retired mid-transfer
-    /// (e.g. crash/reboot wiping its in-RAM relay cache), those chunks are re-queued onto
-    /// surviving healthy relays so the receiver never hits permanent 404s.
+    /// (e.g. crash/reboot wiping its in-RAM relay cache), unacknowledged chunks are re-queued
+    /// onto surviving healthy relays so the receiver never hits permanent 404s.
     pushed_by_provider: HashMap<String, Vec<RelayV2ChunkRoute>>,
+    /// Chunk indices confirmed downloaded & staged by the receiver; never re-pushed on relay retirement.
+    acked_by_receiver: HashSet<u32>,
 }
 
 enum PopDecision {
@@ -368,6 +370,24 @@ enum PopDecision {
 }
 
 impl DynamicPushState {
+    /// Mark chunks already confirmed downloaded by the receiver and prune them from per-provider history.
+    fn record_receiver_acks(&mut self, acked: &[u32]) {
+        if acked.is_empty() {
+            return;
+        }
+        let mut added = false;
+        for &idx in acked {
+            if self.acked_by_receiver.insert(idx) {
+                added = true;
+            }
+        }
+        if added {
+            for routes in self.pushed_by_provider.values_mut() {
+                routes.retain(|r| !self.acked_by_receiver.contains(&r.chunk_index));
+            }
+        }
+    }
+
     /// Retire `pid` after repeated failures when some other provider is delivering right now.
     /// Never retires the last usable provider.
     fn maybe_retire(&mut self, pid: &str) -> bool {
@@ -390,6 +410,9 @@ impl DynamicPushState {
         }
         if let Some(lost_routes) = self.pushed_by_provider.remove(pid) {
             for route in lost_routes {
+                if self.acked_by_receiver.contains(&route.chunk_index) {
+                    continue;
+                }
                 if self.completed_primary.remove(&route.chunk_index) {
                     self.chunk_ready_at.remove(&route.chunk_index);
                     self.main_queue.push_front(route);
@@ -533,11 +556,11 @@ async fn post_chunks_ready_with_retry(
     control: &ControlClient,
     transfer_id: &str,
     req: &RelayV2ChunksReadyRequest,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<u32>> {
     let mut delay = Duration::from_millis(100);
     for attempt in 1..=READY_REPORT_MAX_ATTEMPTS {
         match control.post_relay_v2_chunks_ready(transfer_id, req).await {
-            Ok(()) => return Ok(()),
+            Ok(acked) => return Ok(acked),
             Err(err) if attempt == READY_REPORT_MAX_ATTEMPTS => return Err(err),
             Err(err) => {
                 tracing::warn!(%transfer_id, attempt, error = %err, "post_relay_v2_chunks_ready failed; retrying");
@@ -546,7 +569,7 @@ async fn post_chunks_ready_with_retry(
             }
         }
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 async fn push_relay_v2_dynamic(
@@ -585,12 +608,14 @@ async fn push_relay_v2_dynamic(
         fatal_error: None,
         providers: perf_map,
         pushed_by_provider: HashMap::new(),
+        acked_by_receiver: HashSet::with_capacity(total_chunks),
     }));
 
     // Micro-batch ready-chunk announcer so the receiver starts pulling each chunk within ~80ms
     let (ready_tx, mut ready_rx) = mpsc::unbounded_channel::<RelayV2ReadyChunk>();
     let rep_control = Arc::clone(&control);
     let rep_tid = transfer_id.clone();
+    let rep_state = Arc::clone(&state);
     let reporter_handle = tokio::spawn(async move {
         let mut batch: Vec<RelayV2ReadyChunk> = Vec::with_capacity(8);
         loop {
@@ -601,7 +626,7 @@ async fn push_relay_v2_dynamic(
                     Ok(v) => v,
                     Err(_) => {
                         let flush = std::mem::take(&mut batch);
-                        post_chunks_ready_with_retry(
+                        let acked = post_chunks_ready_with_retry(
                             &rep_control,
                             &rep_tid,
                             &RelayV2ChunksReadyRequest {
@@ -611,6 +636,9 @@ async fn push_relay_v2_dynamic(
                             },
                         )
                         .await?;
+                        if !acked.is_empty() {
+                            rep_state.lock().unwrap().record_receiver_acks(&acked);
+                        }
                         continue;
                     }
                 }
@@ -626,7 +654,7 @@ async fn push_relay_v2_dynamic(
                     }
                     if batch.len() >= 4 {
                         let flush = std::mem::take(&mut batch);
-                        post_chunks_ready_with_retry(
+                        let acked = post_chunks_ready_with_retry(
                             &rep_control,
                             &rep_tid,
                             &RelayV2ChunksReadyRequest {
@@ -636,11 +664,14 @@ async fn push_relay_v2_dynamic(
                             },
                         )
                         .await?;
+                        if !acked.is_empty() {
+                            rep_state.lock().unwrap().record_receiver_acks(&acked);
+                        }
                     }
                 }
                 None => {
                     if !batch.is_empty() {
-                        post_chunks_ready_with_retry(
+                        let acked = post_chunks_ready_with_retry(
                             &rep_control,
                             &rep_tid,
                             &RelayV2ChunksReadyRequest {
@@ -650,6 +681,9 @@ async fn push_relay_v2_dynamic(
                             },
                         )
                         .await?;
+                        if !acked.is_empty() {
+                            rep_state.lock().unwrap().record_receiver_acks(&acked);
+                        }
                     }
                     return Ok::<(), anyhow::Error>(());
                 }
@@ -673,6 +707,9 @@ async fn push_relay_v2_dynamic(
 
     for prov in &init.providers {
         let lanes = prov.parallelism_cap.clamp(1, 6);
+        let rate_limit_mbps = prov.rate_limit_mbps.filter(|r| r.is_finite() && *r > 0.0);
+        let rate_gate: Option<Arc<Mutex<Instant>>> =
+            rate_limit_mbps.map(|_| Arc::new(Mutex::new(Instant::now())));
         for _ in 0..lanes {
             let pid = prov.provider_id.clone();
             let put_tmpl = prov.put_url_template.clone();
@@ -685,6 +722,7 @@ async fn push_relay_v2_dynamic(
             let done_ctr = Arc::clone(&done_counter);
             let ready_tx = ready_tx.clone();
             let transfer_id_w = transfer_id.clone();
+            let rate_gate = rate_gate.clone();
 
             worker_handles.push(tokio::spawn(async move {
                 loop {
@@ -747,6 +785,21 @@ async fn push_relay_v2_dynamic(
                             return Err(anyhow::anyhow!("disk read panicked: {e}"));
                         }
                     };
+
+                    if let (Some(mbps), Some(gate)) = (rate_limit_mbps, &rate_gate) {
+                        let slot_dur = Duration::from_secs_f64((len as f64 * 8.0) / (mbps * 1_000_000.0));
+                        let wait_until = {
+                            let mut next = gate.lock().unwrap();
+                            let now = Instant::now();
+                            let start_at = if *next > now { *next } else { now };
+                            *next = start_at + slot_dur;
+                            start_at
+                        };
+                        let now = Instant::now();
+                        if wait_until > now {
+                            tokio::time::sleep(wait_until - now).await;
+                        }
+                    }
 
                     let digest = DualHasher::hash_bytes(&bytes);
                     let url = put_tmpl.replace("{chunk_index}", &chunk_idx.to_string());
@@ -1185,8 +1238,32 @@ pub async fn serve_relay_v2_fetch_shared(
     };
 
     let (effective_hash, blake3_hash) = if job.content_hash.trim().is_empty() {
+        // Keep the claimed transfer job alive while hashing multi-GB files on spinning NAS disks.
+        let hb_cancel = tokio_util::sync::CancellationToken::new();
+        let hb_cancel_bg = hb_cancel.clone();
+        let hb_ctrl = Arc::clone(control);
+        let hb_fetch_id = job.fetch_id.clone();
+        let hb_task = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(30));
+            tick.tick().await; // skip immediate tick at t=0
+            loop {
+                tokio::select! {
+                    _ = hb_cancel_bg.cancelled() => break,
+                    _ = tick.tick() => {
+                        if let Err(err) = hb_ctrl.heartbeat_relay_v2_transfer(&hb_fetch_id).await {
+                            tracing::debug!(fetch_id = %hb_fetch_id, error = %err, "transfer hash-phase heartbeat failed");
+                        }
+                    }
+                }
+            }
+        });
+
         let p = path.clone();
-        match tokio::task::spawn_blocking(move || hash_local_file_sync(&p)).await {
+        let hash_res = tokio::task::spawn_blocking(move || hash_local_file_sync(&p)).await;
+        hb_cancel.cancel();
+        let _ = hb_task.await;
+
+        match hash_res {
             Ok(Ok((sha, b3))) => (sha, Some(b3)),
             Ok(Err(err)) => {
                 let reason = format!("source_hash_failed: {err}");
@@ -1273,6 +1350,7 @@ mod tests {
             fatal_error: None,
             providers: providers.iter().map(|p| (p.to_string(), ProviderPushPerf::default())).collect(),
             pushed_by_provider: HashMap::new(),
+            acked_by_receiver: HashSet::new(),
         }
     }
 
@@ -1286,15 +1364,21 @@ mod tests {
         // Nobody has delivered yet: keep it, it may be the uplink, not the VPS.
         assert!(!st.maybe_retire("dead"));
         st.providers.get_mut("good").unwrap().record_ok(4, 10);
-        // Simulate a chunk already pushed to `dead` before it crashed/rebooted
+        // Simulate two chunks pushed to `dead`: one already downloaded/acked by receiver, one still in-flight
+        let acked_chunk = st.main_queue.pop_front().unwrap();
         let lost_chunk = st.main_queue.pop_front().unwrap();
+        st.completed_primary.insert(acked_chunk.chunk_index);
         st.completed_primary.insert(lost_chunk.chunk_index);
         st.pushed_by_provider
             .entry("dead".into())
             .or_default()
-            .push(lost_chunk.clone());
+            .extend([acked_chunk.clone(), lost_chunk.clone()]);
+        st.record_receiver_acks(&[acked_chunk.chunk_index]);
+
         assert!(st.maybe_retire("dead"));
-        // Retiring `dead` must re-queue its previously pushed chunk onto surviving relays
+        // Retiring `dead` must re-queue ONLY the unacked chunk, never the already-received chunk
+        assert!(st.completed_primary.contains(&acked_chunk.chunk_index));
+        assert!(!st.main_queue.iter().any(|r| r.chunk_index == acked_chunk.chunk_index));
         assert!(!st.completed_primary.contains(&lost_chunk.chunk_index));
         assert!(st.main_queue.iter().any(|r| r.chunk_index == lost_chunk.chunk_index));
         assert!(matches!(st.decide_work("dead", now + Duration::from_secs(60)), PopDecision::Done));

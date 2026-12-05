@@ -18,6 +18,7 @@ from app.repositories.data_plane_status_repo import DataPlaneStatusRepository
 from app.repositories.node_repo import NodeRepository
 from app.services.data_plane_status_service import DataPlaneStatusError, DataPlaneStatusService
 from app.services.provider_cert_service import ProviderCertificateError, sign_provider_csr
+from app.services.relay_v2_service import relay_v2_store
 
 
 router = APIRouter(prefix="/nodes/self", tags=["data-plane"])
@@ -86,7 +87,7 @@ async def report_data_plane_status(
     """Accept one authenticated process report using server receipt time."""
     response.headers["Cache-Control"] = "no-store"
     try:
-        return await service.receive(str(principal.node_id), payload)
+        result = await service.receive(str(principal.node_id), payload)
     except DataPlaneStatusError as exc:
         code_status = (
             status.HTTP_422_UNPROCESSABLE_ENTITY
@@ -98,6 +99,12 @@ async def report_data_plane_status(
             else status.HTTP_409_CONFLICT
         )
         raise HTTPException(status_code=code_status, detail={"code": exc.code}) from None
+    node_id = str(principal.node_id)
+    if payload.reported_up and payload.provider_status == "healthy" and payload.provider_endpoint:
+        relay_v2_store.update_provider_endpoint(node_id, payload.provider_endpoint)
+    elif not payload.reported_up or payload.provider_status != "healthy":
+        relay_v2_store.clear_provider_endpoint(node_id)
+    return result
 
 
 @router.post("/provider-verify", response_model=NodeDataPlaneStatusResponse)

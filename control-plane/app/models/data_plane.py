@@ -133,6 +133,19 @@ class NodeDataPlaneStatusReport(BaseModel):
     provider_status: DataPlaneState = "disabled"
     consumer_status: DataPlaneState = "disabled"
     promotion_status: DataPlaneState = "disabled"
+    provider_endpoint: Optional[str] = Field(default=None, max_length=512)
+
+    @field_validator("provider_endpoint")
+    @classmethod
+    def normalize_provider_endpoint(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip().rstrip("/")
+        if not cleaned:
+            return None
+        if not cleaned.startswith(("http://", "https://")):
+            raise ValueError("provider_endpoint must start with http:// or https://")
+        return cleaned
 
     @field_validator("release_sha256")
     @classmethod

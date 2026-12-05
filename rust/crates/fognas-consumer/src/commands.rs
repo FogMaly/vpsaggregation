@@ -35,6 +35,8 @@ pub struct PersistedLimits {
     pub max_sessions: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_cap: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_receive: Option<bool>,
 }
 
 pub fn load_persisted_limits(path: &Path) -> Option<PersistedLimits> {
@@ -98,6 +100,7 @@ impl ConsumerControlState {
     ) -> Arc<Self> {
         let mut max_sessions = initial_max_sessions;
         let mut lane_cap = initial_lane_cap.max(1);
+        let mut paused_receive = false;
 
         if let Some(ref p) = limits_path {
             if let Some(saved) = load_persisted_limits(p) {
@@ -109,11 +112,15 @@ impl ConsumerControlState {
                     recv_pool.set_cap(lc);
                     send_pool.set_cap(lc);
                 }
+                if let Some(paused) = saved.paused_receive {
+                    paused_receive = paused;
+                }
                 tracing::info!(
                     path = %p.display(),
                     max_sessions,
                     lane_cap,
-                    "loaded persisted consumer limits"
+                    paused_receive,
+                    "loaded persisted consumer control state"
                 );
             }
         }
@@ -123,7 +130,7 @@ impl ConsumerControlState {
             worker_id,
             version: env!("CARGO_PKG_VERSION").to_string(),
             release_sha256,
-            paused_receive: AtomicBool::new(false),
+            paused_receive: AtomicBool::new(paused_receive),
             max_sessions: AtomicUsize::new(max_sessions),
             lane_cap: AtomicUsize::new(lane_cap),
             active_recv_sessions: Mutex::new(HashSet::new()),
@@ -240,6 +247,20 @@ impl ConsumerControlState {
         })
     }
 
+    fn persist_state(&self) -> anyhow::Result<Option<String>> {
+        let Some(ref p) = self.limits_path else {
+            return Ok(None);
+        };
+        let ms = self.max_sessions();
+        let persisted = PersistedLimits {
+            max_sessions: (ms > 0).then_some(ms),
+            lane_cap: Some(self.lane_cap()),
+            paused_receive: Some(self.is_receive_paused()),
+        };
+        save_persisted_limits(p, &persisted)?;
+        Ok(Some(p.display().to_string()))
+    }
+
     pub async fn execute_command(
         &self,
         control: &ControlClient,
@@ -253,6 +274,16 @@ impl ConsumerControlState {
             },
             "pause_receive" => {
                 self.paused_receive.store(true, Ordering::Release);
+                let persisted_path = match self.persist_state() {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return ClientCommandResultRequest {
+                            status: "failed".into(),
+                            result: None,
+                            error: Some(format!("failed to persist paused_receive state: {err}")),
+                        };
+                    }
+                };
                 self.poll_wakeup.notify_one();
                 // Push paused=true to CP immediately before acknowledging the command so
                 // subsequent transfers targeting this node see 409 target_receive_paused right away.
@@ -266,12 +297,23 @@ impl ConsumerControlState {
                         "paused_receive": true,
                         "control_plane_synced": synced,
                         "active_recv_sessions": self.active_recv_count(),
+                        "persisted_path": persisted_path,
                     })),
                     error: None,
                 }
             }
             "resume_receive" => {
                 self.paused_receive.store(false, Ordering::Release);
+                let persisted_path = match self.persist_state() {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return ClientCommandResultRequest {
+                            status: "failed".into(),
+                            result: None,
+                            error: Some(format!("failed to persist paused_receive state: {err}")),
+                        };
+                    }
+                };
                 let synced = control
                     .claim_pending_relay_v2_with_pause(&self.node_id, &self.worker_id, 0, Some(false))
                     .await
@@ -282,6 +324,7 @@ impl ConsumerControlState {
                     result: Some(serde_json::json!({
                         "paused_receive": false,
                         "control_plane_synced": synced,
+                        "persisted_path": persisted_path,
                     })),
                     error: None,
                 }
@@ -374,21 +417,16 @@ impl ConsumerControlState {
 
         let effective_max_sessions = self.max_sessions();
         let effective_lane_cap = self.lane_cap();
-        let persisted = PersistedLimits {
-            max_sessions: (effective_max_sessions > 0).then_some(effective_max_sessions),
-            lane_cap: Some(effective_lane_cap),
-        };
-        let mut persisted_path: Option<String> = None;
-        if let Some(ref p) = self.limits_path {
-            if let Err(err) = save_persisted_limits(p, &persisted) {
+        let persisted_path = match self.persist_state() {
+            Ok(p) => p,
+            Err(err) => {
                 return ClientCommandResultRequest {
                     status: "failed".into(),
                     result: None,
                     error: Some(format!("failed to persist consumer limits: {err}")),
                 };
             }
-            persisted_path = Some(p.display().to_string());
-        }
+        };
 
         tracing::info!(
             max_sessions = effective_max_sessions,
@@ -746,8 +784,42 @@ mod tests {
         );
         assert_eq!(reloaded.max_sessions(), 3);
         assert_eq!(reloaded.lane_cap(), 6);
+        assert!(!reloaded.is_receive_paused());
         assert_eq!(recv_pool2.cap(), 6);
         assert_eq!(send_pool2.cap(), 6);
+
+        // Pause persists across restart
+        let pause_cmd = ClientCommandItem {
+            id: "cmd-pause-persist".into(),
+            node_id: "nas-a".into(),
+            kind: "pause_receive".into(),
+            args: serde_json::json!({}),
+            status: "claimed".into(),
+            created_by: "admin".into(),
+            created_at: None,
+            claimed_at: None,
+            finished_at: None,
+            result: None,
+        };
+        let pause_res = reloaded.execute_command(&control, &pause_cmd).await;
+        assert_eq!(pause_res.status, "done");
+        assert!(reloaded.is_receive_paused());
+
+        let reloaded_paused = ConsumerControlState::new(
+            "nas-a".into(),
+            "nas-a:worker".into(),
+            "a".repeat(64),
+            0,
+            16,
+            RelayV2RecvPool::new(16),
+            RelayV2SendPool::new(16),
+            vec![],
+            reloaded.limits_path.clone(),
+        );
+        assert!(
+            reloaded_paused.is_receive_paused(),
+            "paused_receive must survive consumer restarts"
+        );
 
         // Reject out-of-range limits
         let bad = reloaded.handle_set_limits(&serde_json::json!({"max_sessions": 99}));

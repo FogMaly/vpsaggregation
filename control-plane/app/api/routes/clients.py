@@ -41,6 +41,7 @@ from app.services.client_control_service import (
     enqueue_client_command,
     list_client_commands,
     parse_client_policy,
+    parse_client_pull_policy,
     set_relay_drain_state,
     submit_client_command_result,
 )
@@ -208,6 +209,19 @@ async def execute_self_relay_action(
     relay_node = await NodeRepository(session).get_by_node_id(payload.relay_id.strip())
     if relay_node is None or not is_relay_provider_node(relay_node):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Relay {payload.relay_id} not found")
+    if (
+        payload.action == "undrain"
+        and bool(getattr(relay_node, "relay_drained", False))
+        and getattr(relay_node, "relay_drained_by", None)
+        and not str(relay_node.relay_drained_by).startswith("node:")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "admin_drain_protected",
+                "message": "Relay was drained by an administrator and can only be undrained by an administrator",
+            },
+        )
     updated = await set_relay_drain_state(
         session,
         relay_node=relay_node,
@@ -242,6 +256,7 @@ async def list_clients(
     items = []
     for node in clients:
         allowed_commands, allowed_actions = parse_client_policy(node.tags)
+        pull_prefixes, pull_requesters = parse_client_pull_policy(node.tags)
         last_status_row = (
             await session.execute(
                 select(ClientCommandORM)
@@ -282,6 +297,8 @@ async def list_clients(
                 "last_command_poll_at": cmd_last.isoformat() + "Z" if cmd_last else None,
                 "allowed_commands": sorted(allowed_commands),
                 "allowed_client_actions": sorted(allowed_actions),
+                "allowed_pull_prefixes": pull_prefixes,
+                "allowed_pull_requesters": sorted(pull_requesters) if pull_requesters is not None else None,
                 "last_status_command": (
                     ClientCommandResponse.from_orm_row(last_status_row).model_dump(mode="json")
                     if last_status_row is not None

@@ -99,8 +99,8 @@ struct Args {
     #[arg(long, env = "VPSAGG_RELAY_V2_CONCURRENT_BATCHES", default_value_t = 0)]
     relay_v2_concurrent_batches: usize,
 
-    /// Hours between checks that recorded landings still exist on this storage device (0 = off).
-    #[arg(long, env = "VPSAGG_LANDING_AUDIT_HOURS", default_value_t = 6)]
+    /// Hours between checks that recorded landings still exist on this storage device (0 = off; default off on split platform).
+    #[arg(long, env = "VPSAGG_LANDING_AUDIT_HOURS", default_value_t = 0)]
     landing_audit_hours: u64,
 
     /// Concurrent relay-v2 fetch sends (`0` = unlimited fetches sharing one global send pool).
@@ -318,6 +318,7 @@ async fn main() -> anyhow::Result<()> {
                     provider_status: "disabled".into(),
                     consumer_status: "healthy".into(),
                     promotion_status: "disabled".into(),
+                    provider_endpoint: None,
                 };
                 let ok = match ctrl_hb.report_data_plane_status(&payload).await {
                     Ok(()) => true,
@@ -522,7 +523,7 @@ async fn main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                Err(err) => tracing::debug!(error = %err, "relay-v2 poll skipped"),
+                Err(err) => tracing::warn!(error = %err, "relay-v2 pending poll failed"),
             }
         }
 
@@ -574,7 +575,7 @@ async fn main() -> anyhow::Result<()> {
                             });
                         }
                     }
-                    Err(err) => tracing::debug!(error = %err, "relay-v2 send-pending poll skipped"),
+                    Err(err) => tracing::warn!(error = %err, "relay-v2 send-pending poll failed"),
                 }
             }
         }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import posixpath
 import secrets
 import threading
 import time
@@ -91,6 +92,131 @@ def parse_client_policy(tags: Optional[str]) -> tuple[set[str], set[str]]:
         elif k == "allowed_client_actions":
             allowed_actions = _parse_policy_tokens(val, CLIENT_ACTION_KINDS)
     return allowed_commands, allowed_actions
+
+
+def _normalize_pull_prefix(raw: str) -> Optional[str]:
+    text = str(raw or "").strip().replace("\\", "/")
+    if not text:
+        return None
+    if text in {"*", "all"}:
+        return "*"
+    if text in {"none", "null"}:
+        return None
+    if not text.startswith("/"):
+        return None
+    parts = [p for p in text.split("/") if p]
+    if any(p == ".." for p in parts):
+        return None
+    norm = posixpath.normpath(text)
+    if not norm.startswith("/"):
+        return None
+    return norm
+
+
+def parse_client_pull_policy(tags: Optional[str]) -> tuple[list[str], Optional[set[str]]]:
+    """Parse `(allowed_pull_prefixes, allowed_pull_requesters)` from source client's `nodes.tags`.
+
+    Default when omitted: `allowed_pull_prefixes = []` (deny cross-client pulls initiated by
+    another client until explicitly allowlisted on the source client; admin-initiated transfers
+    and source-initiated pushes remain unaffected).
+    """
+    raw = str(tags or "").strip()
+    prefixes: list[str] = []
+    requesters: Optional[set[str]] = None
+    if not raw:
+        return prefixes, requesters
+
+    def _parse_prefixes(val: Any) -> list[str]:
+        if val is None:
+            return []
+        if isinstance(val, list):
+            items = [str(v).strip() for v in val if str(v).strip()]
+        else:
+            s = str(val).strip()
+            if s.lower() in {"", "none", "null"}:
+                return []
+            if s.lower() in {"*", "all"}:
+                return ["*"]
+            items = [tok.strip() for tok in s.replace(";", "|").split("|") if tok.strip()]
+        if any(i.lower() in {"*", "all"} for i in items):
+            return ["*"]
+        out: list[str] = []
+        for item in items:
+            norm = _normalize_pull_prefix(item)
+            if norm and norm not in out:
+                out.append(norm)
+        return out
+
+    def _parse_requesters(val: Any) -> Optional[set[str]]:
+        if val is None:
+            return None
+        if isinstance(val, list):
+            items = [str(v).strip() for v in val if str(v).strip()]
+        else:
+            s = str(val).strip()
+            if s.lower() in {"*", "all"}:
+                return None
+            if s.lower() in {"", "none", "null"}:
+                return set()
+            items = [tok.strip() for tok in s.replace(";", "|").split("|") if tok.strip()]
+        if any(i.lower() in {"*", "all"} for i in items):
+            return None
+        if [i.lower() for i in items] == ["none"]:
+            return set()
+        return set(items)
+
+    if raw.startswith("{"):
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict):
+            if "allowed_pull_prefixes" in obj:
+                prefixes = _parse_prefixes(obj.get("allowed_pull_prefixes"))
+            if "allowed_pull_requesters" in obj:
+                requesters = _parse_requesters(obj.get("allowed_pull_requesters"))
+            return prefixes, requesters
+
+    for token in raw.split(","):
+        part = token.strip()
+        if "=" not in part:
+            continue
+        key, val = part.split("=", 1)
+        k = key.strip().lower()
+        if k == "allowed_pull_prefixes":
+            prefixes = _parse_prefixes(val)
+        elif k == "allowed_pull_requesters":
+            requesters = _parse_requesters(val)
+    return prefixes, requesters
+
+
+def check_client_pull_allowed(
+    source_tags: Optional[str],
+    *,
+    requester_node_id: str,
+    source_path: str,
+) -> Optional[str]:
+    """Validate whether `requester_node_id` may pull `source_path` from a source client.
+
+    Returns `None` when permitted, or a short error code string when denied.
+    """
+    prefixes, requesters = parse_client_pull_policy(source_tags)
+    if requesters is not None and requester_node_id not in requesters:
+        return "pull_requester_denied"
+    if not prefixes:
+        return "pull_not_allowed_by_source_policy"
+    if "*" in prefixes:
+        return None
+    norm_path = posixpath.normpath(str(source_path or "").strip().replace("\\", "/"))
+    if not norm_path.startswith("/"):
+        return "pull_path_not_in_allowlist"
+    for prefix in prefixes:
+        if prefix == "/":
+            return None
+        base = prefix.rstrip("/")
+        if norm_path == base or norm_path.startswith(base + "/"):
+            return None
+    return "pull_path_not_in_allowlist"
 
 
 class ClientCommandHub:
@@ -310,7 +436,9 @@ async def claim_next_client_command(
                 return None
             waiter.clear()
             try:
-                await asyncio.wait_for(waiter.wait(), timeout=min(remaining, 1.0))
+                # Single-process wakes immediately via `waiter.set()` in `enqueue_client_command`;
+                # 10s fallback poll covers multi-worker setups without hammering DB every second.
+                await asyncio.wait_for(waiter.wait(), timeout=min(remaining, 10.0))
             except asyncio.TimeoutError:
                 pass
             client_command_hub.note_poll(node_id)

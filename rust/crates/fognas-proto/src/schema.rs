@@ -259,6 +259,8 @@ pub struct DataPlaneStatusPayload {
     pub provider_status: String,
     pub consumer_status: String,
     pub promotion_status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_endpoint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -342,6 +344,8 @@ pub struct RelayV2UploaderProvider {
     pub put_url_template: String,
     #[serde(default = "default_cap")]
     pub parallelism_cap: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit_mbps: Option<f64>,
     pub relay_put_token: String,
     #[serde(default)]
     pub expires_at: Option<String>,
@@ -354,6 +358,8 @@ pub struct RelayV2ConsumerProvider {
     pub delete_url_template: String,
     #[serde(default = "default_cap")]
     pub parallelism_cap: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit_mbps: Option<f64>,
     pub relay_get_token: String,
     pub relay_ack_token: String,
     #[serde(default)]

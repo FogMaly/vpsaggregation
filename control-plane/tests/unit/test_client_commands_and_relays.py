@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.routes import clients as clients_routes
+from app.api.routes import data_plane as data_plane_routes
 from app.api.routes import relay_v2 as relay_v2_routes
 from app.api.routes import relays as relays_routes
 from app.core.config import settings
@@ -31,6 +32,8 @@ from app.services.relay_v2_service import relay_v2_policy, relay_v2_probe_cache,
 ADMIN_KEY = "test-admin-mutual-control-key"
 NAS_A = "fs-cn-synology-sa6400"
 CLIENT_B = "fs-client-b"
+RELAY_1 = "fs-jp-1"
+RELAY_2 = "fs-sg-2"
 
 
 def test_parse_client_policy_defaults_open_and_supports_csv_and_json() -> None:
@@ -129,6 +132,7 @@ async def mutual_env(monkeypatch: pytest.MonkeyPatch):
 
     app = FastAPI()
     app.include_router(clients_routes.router, prefix="/api")
+    app.include_router(data_plane_routes.router, prefix="/api")
     app.include_router(relays_routes.router, prefix="/api")
     app.include_router(relay_v2_routes.router, prefix="/api")
 
@@ -142,6 +146,8 @@ async def mutual_env(monkeypatch: pytest.MonkeyPatch):
 
     await engine.dispose()
     relay_v2_store.clear()
+    relay_v2_probe_cache.clear()
+    relay_v2_policy.clear()
     client_command_hub.clear()
 
 
@@ -436,3 +442,242 @@ async def test_paused_client_refuses_new_sessions_until_resumed(mutual_env) -> N
         json={"source_node_id": NAS_A, "target_node_id": CLIENT_B, "source_path": "/vol/x.bin"},
     )
     assert ok_tr.status_code == 201, ok_tr.text
+
+
+@pytest.mark.asyncio
+async def test_hash_phase_heartbeat_prevents_large_file_timeout_and_acked_chunks_flow(mutual_env) -> None:
+    """Regression #2 (large-file hash heartbeat) + #8 (receiver chunk ACK feedback)."""
+    from datetime import datetime, timedelta
+    from app.services.relay_v2_service import RELAY_V2_FETCH_START_SECONDS, relay_v2_store
+
+    client, tokens, _ = mutual_env
+    admin_h = {"X-API-Key": ADMIN_KEY}
+    nas_h = {"X-Node-Token": tokens[NAS_A]}
+    b_h = {"X-Node-Token": tokens[CLIENT_B]}
+
+    await client.get("/api/relay-v2/send-pending", headers=nas_h, params={"consumer_id": NAS_A, "limit": 0})
+    await client.get(
+        "/api/relay-v2/pending",
+        headers=b_h,
+        params={"consumer_id": CLIENT_B, "worker_id": "b:1", "limit": 0},
+    )
+
+    tr = await client.post(
+        "/api/relay-v2/transfers",
+        headers=admin_h,
+        json={"source_node_id": NAS_A, "target_node_id": CLIENT_B, "source_path": "/vol/huge.mkv"},
+    )
+    assert tr.status_code == 201
+    jid = tr.json()["fetch_id"]
+
+    claimed = (await client.get("/api/relay-v2/send-pending", headers=nas_h, params={"consumer_id": NAS_A})).json()
+    assert [c["fetch_id"] for c in claimed] == [jid]
+
+    # Send hash-phase heartbeat while active, then simulate claimed > 300s ago
+    hb0 = await client.post(f"/api/relay-v2/transfers/{jid}/heartbeat", headers=nas_h)
+    assert hb0.status_code == 200, hb0.text
+    fetch_obj = relay_v2_store.get_fetch(jid)
+    assert fetch_obj is not None
+    fetch_obj.claimed_at = datetime.utcnow() - timedelta(seconds=RELAY_V2_FETCH_START_SECONDS + 120)
+    hb = await client.post(f"/api/relay-v2/transfers/{jid}/heartbeat", headers=nas_h)
+    assert hb.status_code == 200, hb.text
+    assert hb.json()["status"] == "claimed"
+
+    # Reaping must NOT expire the actively hashing job
+    still_alive = relay_v2_store.get_fetch(jid)
+    assert still_alive is not None and still_alive.status == "claimed"
+
+    # Start dynamic session and test receiver chunks-acked -> uploader chunks-ready feedback (#8)
+    chash = "sha256:" + hashlib.sha256(b"huge").hexdigest()
+    started = await client.post(
+        f"/api/relay-v2/transfers/{jid}/start",
+        headers=nas_h,
+        json={"size_bytes": 16 * 1024 * 1024, "content_hash": chash, "dynamic_routing": True},
+    )
+    assert started.status_code == 201, started.text
+    tid = started.json()["transfer_id"]
+    first_prov = started.json()["providers"][0]["provider_id"]
+
+    # Receiver acknowledges chunks 0 and 2; non-target client is forbidden
+    forb = await client.post(f"/api/relay-v2/{tid}/chunks-acked", headers=nas_h, json={"chunk_indices": [0]})
+    assert forb.status_code == 403
+    ack_r = await client.post(
+        f"/api/relay-v2/{tid}/chunks-acked",
+        headers=b_h,
+        json={"chunk_indices": [0, 2]},
+    )
+    assert ack_r.status_code == 200 and ack_r.json()["acked_count"] == 2
+
+    # Uploader's next chunks-ready receives acked_chunks=[0, 2]
+    ready_r = await client.post(
+        f"/api/relay-v2/{tid}/chunks-ready",
+        headers=nas_h,
+        json={"chunks": [{"chunk_index": 1, "provider_id": first_prov}], "uploader_done": False},
+    )
+    assert ready_r.status_code == 200
+    assert ready_r.json()["acked_chunks"] == [0, 2]
+
+
+@pytest.mark.asyncio
+async def test_cross_client_pull_allowlist_and_admin_drain_protection(mutual_env) -> None:
+    """Regression #5 (cross-client pull allowlist) + #9 (client cannot undrain admin drain)."""
+    client, tokens, SessionLocal = mutual_env
+    admin_h = {"X-API-Key": ADMIN_KEY}
+    nas_h = {"X-Node-Token": tokens[NAS_A]}
+    b_h = {"X-Node-Token": tokens[CLIENT_B]}
+
+    await client.get("/api/relay-v2/send-pending", headers=nas_h, params={"consumer_id": NAS_A, "limit": 0})
+    await client.get(
+        "/api/relay-v2/pending",
+        headers=b_h,
+        params={"consumer_id": CLIENT_B, "worker_id": "b:1", "limit": 0},
+    )
+
+    # #5: By default, CLIENT_B pulling directly from NAS_A is denied (pull_not_allowed_by_source_policy)
+    denied_default = await client.post(
+        "/api/clients/self/transfers",
+        headers=b_h,
+        json={"source_node_id": NAS_A, "target_node_id": CLIENT_B, "source_path": "/volume3/private/secret.txt"},
+    )
+    assert denied_default.status_code == 403
+    assert denied_default.json()["detail"]["code"] == "pull_not_allowed_by_source_policy"
+
+    # Allow /volume3/shared for CLIENT_B on NAS_A
+    async with SessionLocal() as db:
+        nas_row = (await db.execute(select(NodeORM).where(NodeORM.node_id == NAS_A))).scalar_one()
+        nas_row.tags = "allowed_pull_prefixes=/volume3/shared,allowed_pull_requesters=" + CLIENT_B
+        await db.commit()
+
+    # Path outside allowlist (including prefix-collision /volume3/shared2) is denied
+    for bad_path in ("/volume3/private/secret.txt", "/volume3/shared2/leak.bin"):
+        r = await client.post(
+            "/api/clients/self/transfers",
+            headers=b_h,
+            json={"source_node_id": NAS_A, "target_node_id": CLIENT_B, "source_path": bad_path},
+        )
+        assert r.status_code == 403, f"Expected 403 for {bad_path}, got {r.status_code}: {r.text}"
+        assert r.json()["detail"]["code"] == "pull_path_not_in_allowlist"
+
+    # Path inside allowlist succeeds
+    ok_pull = await client.post(
+        "/api/clients/self/transfers",
+        headers=b_h,
+        json={"source_node_id": NAS_A, "target_node_id": CLIENT_B, "source_path": "/volume3/shared/ok.bin"},
+    )
+    assert ok_pull.status_code == 201, ok_pull.text
+
+    # #9: Admin drains RELAY_1 -> client cannot undrain it, admin can
+    d_adm = await client.post(f"/api/relays/{RELAY_1}/drain", headers=admin_h, json={"reason": "maintenance"})
+    assert d_adm.status_code == 200
+    c_undrain = await client.post(
+        "/api/clients/self/relay-actions",
+        headers=nas_h,
+        json={"relay_id": RELAY_1, "action": "undrain"},
+    )
+    assert c_undrain.status_code == 403
+    assert c_undrain.json()["detail"]["code"] == "admin_drain_protected"
+
+    # Admin restores RELAY_1, then client drains & undrains it itself (still allowed!)
+    assert (await client.post(f"/api/relays/{RELAY_1}/undrain", headers=admin_h)).status_code == 200
+    assert (
+        await client.post(
+            "/api/clients/self/relay-actions",
+            headers=nas_h,
+            json={"relay_id": RELAY_1, "action": "drain", "reason": "high rtt"},
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            "/api/clients/self/relay-actions",
+            headers=nas_h,
+            json={"relay_id": RELAY_1, "action": "undrain"},
+        )
+    ).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_global_policy_persists_and_enforces_rate_limits_and_live_provider_endpoint(mutual_env) -> None:
+    """Regression #6 (policy persistence & enforcement) + #7 (live heartbeat provider_endpoint)."""
+    from app.services.relay_v2_service import relay_v2_policy, relay_v2_store
+
+    client, tokens, _ = mutual_env
+    admin_h = {"X-API-Key": ADMIN_KEY}
+    nas_h = {"X-Node-Token": tokens[NAS_A]}
+    b_h = {"X-Node-Token": tokens[CLIENT_B]}
+    r1_h = {"X-Node-Token": tokens[RELAY_1]}
+
+    await client.get("/api/relay-v2/send-pending", headers=nas_h, params={"consumer_id": NAS_A, "limit": 0})
+    await client.get(
+        "/api/relay-v2/pending",
+        headers=b_h,
+        params={"consumer_id": CLIENT_B, "worker_id": "b:1", "limit": 0},
+    )
+
+    # #7: Relay reports live custom port via PUT /api/nodes/self/data-plane-status
+    now_unix = int(__import__("time").time())
+    hb = await client.put(
+        "/api/nodes/self/data-plane-status",
+        headers=r1_h,
+        json={
+            "sequence": 2,
+            "release_sha256": "a" * 64,
+            "process_id": 102,
+            "process_started_at_unix": 1_700_000_000,
+            "observed_at_unix": now_unix,
+            "modes": ["provider"],
+            "reported_up": True,
+            "provider_status": "healthy",
+            "consumer_status": "disabled",
+            "promotion_status": "disabled",
+            "provider_endpoint": "https://45.33.32.10:19444",
+        },
+    )
+    assert hb.status_code == 200, hb.text
+    assert relay_v2_store.get_provider_endpoint(RELAY_1) == "https://45.33.32.10:19444"
+
+    # #6: Set global policy + node rate limit, simulate control-plane restart (clear in-memory cache)
+    p_upd = await client.patch(
+        "/api/relays/policy",
+        headers=admin_h,
+        json={
+            "default_max_providers": 1,
+            "default_tail_mirror_ratio": 0.0,
+            "global_rate_limit_mbps": 80.0,
+        },
+    )
+    assert p_upd.status_code == 200
+    n_upd = await client.patch(
+        f"/api/relays/{RELAY_1}/policy",
+        headers=admin_h,
+        json={"relay_rate_limit_mbps": 45.0},
+    )
+    assert n_upd.status_code == 200
+
+    # Simulate control plane restart: clear in-memory policy cache, verify DB hydration restores it
+    relay_v2_policy.clear()
+    restored = (await client.get("/api/relays/policy", headers=admin_h)).json()
+    assert restored["default_max_providers"] == 1
+    assert restored["default_tail_mirror_ratio"] == 0.0
+    assert restored["global_rate_limit_mbps"] == 80.0
+
+    # Open a session without overriding max_providers/tail_mirror_ratio -> policy is truly enforced!
+    init_r = await client.post(
+        "/api/relay-v2/init",
+        headers=nas_h,
+        json={
+            "file_name": "rate-test.bin",
+            "size_bytes": 16 * 1024 * 1024,
+            "content_hash": "sha256:" + hashlib.sha256(b"rate-test").hexdigest(),
+            "target_node_id": CLIENT_B,
+        },
+    )
+    assert init_r.status_code == 201, init_r.text
+    body = init_r.json()
+    assert len(body["providers"]) == 1, f"default_max_providers=1 not enforced: {body['providers']}"
+    assert body["tail_mirrored_chunks"] == 0, "default_tail_mirror_ratio=0.0 not enforced"
+    prov0 = body["providers"][0]
+    if prov0["provider_id"] == RELAY_1:
+        assert ":19444/" in prov0["put_url_template"], f"live endpoint port not used: {prov0}"
+        assert prov0["rate_limit_mbps"] == 45.0
+    else:
+        assert prov0["rate_limit_mbps"] == 80.0

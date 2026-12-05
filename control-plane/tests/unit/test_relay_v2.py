@@ -179,7 +179,7 @@ async def test_relay_v2_init_claim_complete_and_client_transfers_on_canonical_an
             roles="storage,consumer,client",
             region="CN",
             status=NodeStatus.ACTIVE,
-            tags="nas,storage",
+            tags="nas,storage,allowed_pull_prefixes=/volume3/FogNAS/FogMaly",
             last_heartbeat_at=now,
         )
         a_mat = cred_mgr.derive("fs-client-a", 1)

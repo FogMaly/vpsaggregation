@@ -999,6 +999,8 @@ async fn execute_dynamic_relay_v2_session(
 
     let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<DynamicFetchDone>();
     let mut completed: HashSet<u32> = HashSet::with_capacity(total_chunks);
+    let mut pending_cp_acks: Vec<u32> = Vec::with_capacity(16);
+    let mut last_ack_flush = Instant::now();
     let mut available: HashMap<u32, Vec<String>> = HashMap::with_capacity(total_chunks);
     let mut in_flight: HashMap<u32, HashSet<String>> = HashMap::new();
     let mut chunk_cancels: HashMap<u32, CancellationToken> = HashMap::new();
@@ -1303,6 +1305,21 @@ async fn execute_dynamic_relay_v2_session(
                             }
                             if let Some(pids) = available.get(&ev.chunk_index) {
                                 fetcher.evict_chunk_from_providers(&tid, ev.chunk_index, pids.clone());
+                            }
+                            pending_cp_acks.push(ev.chunk_index);
+                            if pending_cp_acks.len() >= 8
+                                || last_ack_flush.elapsed() >= Duration::from_millis(1500)
+                                || completed.len() >= total_chunks
+                            {
+                                let ack_batch = std::mem::take(&mut pending_cp_acks);
+                                last_ack_flush = Instant::now();
+                                let ack_ctrl = Arc::clone(&control);
+                                let ack_tid = tid.clone();
+                                tokio::spawn(async move {
+                                    let _ = ack_ctrl
+                                        .post_relay_v2_chunks_acked(&ack_tid, &ack_batch)
+                                        .await;
+                                });
                             }
                         }
                     }

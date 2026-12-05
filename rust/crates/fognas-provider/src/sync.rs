@@ -277,6 +277,7 @@ impl ProviderControlSync {
     /// Emit `PUT /api/nodes/self/data-plane-status` heartbeat and return the new monotonic sequence.
     pub async fn send_heartbeat(&self) -> anyhow::Result<u64> {
         let seq = self.sequence.fetch_add(1, Ordering::AcqRel) + 1;
+        let endpoint = self.config.endpoint_base.trim().trim_end_matches('/').to_string();
         let payload = DataPlaneStatusPayload {
             sequence: seq,
             release_sha256: self.release_sha256.clone(),
@@ -288,6 +289,7 @@ impl ProviderControlSync {
             provider_status: "healthy".into(),
             consumer_status: "disabled".into(),
             promotion_status: "disabled".into(),
+            provider_endpoint: (!endpoint.is_empty()).then_some(endpoint),
         };
 
         let url = format!("{}/nodes/self/data-plane-status", self.api_base);
@@ -666,6 +668,10 @@ mod tests {
                         assert_eq!(body.release_sha256.len(), 64);
                         assert!(body.release_sha256.bytes().all(|b| b.is_ascii_hexdigit()));
                         assert_eq!(body.modes, vec!["provider".to_string()]);
+                        assert_eq!(
+                            body.provider_endpoint.as_deref(),
+                            Some("https://edge1.fogidc.com:9090")
+                        );
                         let bad = st.reject_ack.load(std::sync::atomic::Ordering::SeqCst);
                         let ack = serde_json::json!({
                             "node_id": "fs-jp-edge-1",

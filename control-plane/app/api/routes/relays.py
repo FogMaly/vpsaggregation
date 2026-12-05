@@ -36,7 +36,11 @@ from app.services.client_control_service import (
     set_relay_drain_state,
     set_relay_node_policy,
 )
-from app.services.relay_v2_service import relay_v2_policy, relay_v2_store
+from app.services.relay_v2_service import (
+    ensure_relay_policy_hydrated,
+    relay_v2_policy,
+    relay_v2_store,
+)
 
 router = APIRouter(prefix="/relays", tags=["relays"])
 
@@ -90,7 +94,7 @@ async def list_relays(
     env_excluded = env_excluded_relay_ids()
     perf = relay_v2_store.provider_perf_snapshot()
     active_by_prov = relay_v2_store.active_sessions_by_provider()
-    policy_snap = relay_v2_policy.snapshot()
+    policy_snap = await ensure_relay_policy_hydrated(session)
 
     items = []
     online_count = 0
@@ -164,6 +168,9 @@ async def list_relays(
             "ewma_fail_rate": p_stat.get("ewma_fail_rate"),
             "perf_samples": int(p_stat.get("samples") or 0),
             "last_heartbeat_at": node.last_heartbeat_at.isoformat() + "Z" if node.last_heartbeat_at else None,
+            "live_endpoint": relay_v2_store.get_provider_endpoint(
+                node.node_id, max_age_seconds=max(stale_after * 2, 180), now=now
+            ),
         }
         if is_admin:
             item["ip_address"] = node.ip_address
@@ -229,8 +236,9 @@ async def get_global_relay_policy(
     _: TransferRoutePrincipal = Depends(
         require_admin_or_direct_node(PERMISSION_TRANSFER_READ)
     ),
+    session: AsyncSession = Depends(get_db),
 ):
-    return relay_v2_policy.snapshot()
+    return await ensure_relay_policy_hydrated(session)
 
 
 @router.patch("/policy")

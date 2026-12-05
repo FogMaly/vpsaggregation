@@ -35,6 +35,9 @@ ROLLBACK_SCHEMA_REVISION = "20261203_0052"
 DEFAULT_EXPECTED_PROVIDER_SHA256 = (
     "6845d8fc9bf6296ae93eed83b104fc0b18893d488b14c6dca3c8dea1143d4ae8"
 )
+IDLE_ACTIVITY_PATTERN = (
+    r"relay-v2/(init|[^/\s?]+/(chunks-ready|complete)|transfers/[^/\s?]+/(start|heartbeat))\b"
+)
 EMPTY_P0_BACKUP_PATH = "/var/backups/vpsaggregation/pre-split-full-20261204T184649Z.dump"
 D15_ARCHIVE_TABLES = [
     "file_manifests",
@@ -213,14 +216,14 @@ echo "PY_COMPILE_OK"
 
 echo "=== [3/9] D14 Idle Window Gate (last ${IDLE_WINDOW_SEC}s) ==="
 python3 - "$IDLE_WINDOW_SEC" <<'PY'
-import re, subprocess, sys
+import json, re, subprocess, sys, urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 window = int(sys.argv[1])
 now = datetime.now(timezone.utc)
 cutoff = now - timedelta(seconds=window)
-pat = re.compile(r'relay-v2/(init|chunks-ready|complete)\b')
+pat = re.compile(__IDLE_PATTERN__)
 
 j_out = subprocess.run(
     ["journalctl", "-u", "vpsaggregation-control-plane", "--since", f"-{window} seconds", "--no-pager"],
@@ -248,20 +251,41 @@ if log_path.is_file():
         if dt >= cutoff:
             n_hits.append(ln)
 
-db_res = subprocess.run(
-    [
-        "docker", "exec", "vpsaggregation-postgres", "psql", "-U", "postgres",
-        "-d", "control_plane_finalshell", "-XqAt", "-c",
-        f"SELECT count(*) FROM download_plans WHERE status IN ('active','running') AND updated_at > (now() AT TIME ZONE 'utc') - interval '{window} seconds';"
-    ],
-    capture_output=True, text=True, check=False
-)
-db_busy = int(db_res.stdout.strip()) if db_res.returncode == 0 and db_res.stdout.strip().isdigit() else 0
+# Live in-memory relay-v2 sessions check via local control-plane API (never touches retired download_plans)
+api_key = ""
+env_file = Path("/opt/vpsaggregation/.env")
+if env_file.is_file():
+    for raw in env_file.read_text(encoding="utf-8").splitlines():
+        s = raw.strip()
+        if s.startswith("CP_API_API_KEYS="):
+            api_key = s.split("=", 1)[1].strip().strip('"').strip("'").split(",")[0].strip()
+            break
 
-print(f"IDLE_CHECK journal_hits={len(j_hits)} nginx_hits={len(n_hits)} db_active_plans={db_busy}")
-if j_hits or n_hits or db_busy > 0:
+terminal_states = {"landed", "completed", "failed", "cancelled", "expired"}
+active_sessions = []
+if api_key:
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        "http://127.0.0.1:34011/api/relay-v2/sessions",
+        headers={"X-API-Key": api_key},
+    )
+    try:
+        with op.open(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        for sess in data.get("sessions", []):
+            st = str(sess.get("status") or "").lower()
+            if st not in terminal_states:
+                active_sessions.append(f"{sess.get('transfer_id')}:{st}")
+    except Exception as exc:
+        print(f"ERROR: failed to query live /api/relay-v2/sessions for idle gate: {exc}", file=sys.stderr)
+        sys.exit(4)
+
+print(f"IDLE_CHECK journal_hits={len(j_hits)} nginx_hits={len(n_hits)} active_sessions={len(active_sessions)}")
+if j_hits or n_hits or active_sessions:
     for h in (j_hits + n_hits)[:5]:
         print("BUSY_SAMPLE:", h[:200], file=sys.stderr)
+    if active_sessions:
+        print("ACTIVE_SESSIONS:", ", ".join(active_sessions[:10]), file=sys.stderr)
     sys.exit(4)
 PY
 
@@ -669,6 +693,7 @@ def render_remote_script(
         "__TARGET_SCHEMA__": shlex.quote(EXPECTED_SCHEMA_REVISION),
         "__ROLLBACK_SCHEMA__": shlex.quote(ROLLBACK_SCHEMA_REVISION),
         "__D15_FLAGS__": d15_flags,
+        "__IDLE_PATTERN__": repr(IDLE_ACTIVITY_PATTERN),
     }
     script = REMOTE_SCRIPT_TEMPLATE
     for k, v in replacements.items():

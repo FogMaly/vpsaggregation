@@ -162,6 +162,7 @@ class RelayV2ProviderBinding:
     relay_get_token: str
     relay_ack_token: str
     expires_at: str
+    rate_limit_mbps: Optional[float] = None
 
 
 @dataclass
@@ -205,6 +206,7 @@ class RelayV2Session:
     dynamic_routing: bool = False
     ready_chunks: list[dict[str, Any]] = field(default_factory=list)
     ready_set: set[tuple[int, str]] = field(default_factory=set)
+    acked_chunks: set[int] = field(default_factory=set)
     uploader_done: bool = False
     # Devices whose own init was answered with this in-flight session; they may read its status.
     watchers: set[str] = field(default_factory=set)
@@ -232,6 +234,11 @@ class RelayV2Session:
                     "provider_id": p.provider_id,
                     "put_url_template": f"{p.base_url.rstrip('/')}/agent/v2/relay/{self.transfer_id}/chunks/{{chunk_index}}",
                     "parallelism_cap": p.parallelism_cap,
+                    **(
+                        {"rate_limit_mbps": p.rate_limit_mbps}
+                        if p.rate_limit_mbps is not None
+                        else {}
+                    ),
                     "relay_put_token": p.relay_put_token,
                     "expires_at": p.expires_at,
                 }
@@ -271,6 +278,11 @@ class RelayV2Session:
                     "get_url_template": f"{p.base_url.rstrip('/')}/agent/v2/relay/{self.transfer_id}/chunks/{{chunk_index}}",
                     "delete_url_template": f"{p.base_url.rstrip('/')}/agent/v2/relay/{self.transfer_id}/chunks/{{chunk_index}}",
                     "parallelism_cap": p.parallelism_cap,
+                    **(
+                        {"rate_limit_mbps": p.rate_limit_mbps}
+                        if p.rate_limit_mbps is not None
+                        else {}
+                    ),
                     "relay_get_token": p.relay_get_token,
                     "relay_ack_token": p.relay_ack_token,
                     "expires_at": p.expires_at,
@@ -327,6 +339,7 @@ class RelayV2Fetch:
     status: str = "queued"  # queued -> claimed -> sending -> landed | failed
     created_at: datetime = field(default_factory=datetime.utcnow)
     claimed_at: Optional[datetime] = None
+    last_heartbeat_at: Optional[datetime] = None
     transfer_id: Optional[str] = None
     error: Optional[str] = None
     finished_at: Optional[datetime] = None
@@ -419,6 +432,47 @@ class RelayV2SessionStore:
         self._consumer_paused: dict[str, bool] = {}
         self._fetches: dict[str, RelayV2Fetch] = {}
         self._provider_perf: dict[str, ProviderPerfSample] = {}
+        self._provider_endpoints: dict[str, tuple[str, datetime]] = {}
+
+    def update_provider_endpoint(
+        self,
+        provider_id: str,
+        endpoint: str,
+        now: Optional[datetime] = None,
+    ) -> None:
+        pid = str(provider_id or "").strip()
+        ep = str(endpoint or "").strip().rstrip("/")
+        if not pid or not ep:
+            return
+        with self._lock:
+            self._provider_endpoints[pid] = (ep, now or datetime.utcnow())
+
+    def clear_provider_endpoint(self, provider_id: str) -> None:
+        pid = str(provider_id or "").strip()
+        if not pid:
+            return
+        with self._lock:
+            self._provider_endpoints.pop(pid, None)
+
+    def get_provider_endpoint(
+        self,
+        provider_id: str,
+        *,
+        max_age_seconds: int = 300,
+        now: Optional[datetime] = None,
+    ) -> Optional[str]:
+        pid = str(provider_id or "").strip()
+        if not pid:
+            return None
+        ts = now or datetime.utcnow()
+        with self._lock:
+            entry = self._provider_endpoints.get(pid)
+        if entry is None:
+            return None
+        ep, updated_at = entry
+        if (ts - updated_at).total_seconds() > max(30, int(max_age_seconds)):
+            return None
+        return ep
 
     def record_provider_stats(
         self,
@@ -759,6 +813,7 @@ class RelayV2SessionStore:
                     f.status = "queued"
                     f.transfer_id = None
                     f.claimed_at = None
+                    f.last_heartbeat_at = None
                     f.created_at = datetime.utcnow()
                     f.error = None
             return sess
@@ -770,12 +825,14 @@ class RelayV2SessionStore:
             for fid, f in list(self._fetches.items()):
                 if f.status == "queued" and now - f.created_at > timedelta(seconds=RELAY_V2_FETCH_CLAIM_SECONDS):
                     self._finish_fetch(f, "failed", "source_not_responding", now)
-                elif (
-                    f.status == "claimed"
-                    and f.claimed_at is not None
-                    and now - f.claimed_at > timedelta(seconds=RELAY_V2_FETCH_START_SECONDS)
-                ):
-                    self._finish_fetch(f, "failed", "source_did_not_start", now)
+                elif f.status == "claimed" and f.claimed_at is not None:
+                    last_alive = (
+                        f.last_heartbeat_at
+                        if f.last_heartbeat_at is not None and f.last_heartbeat_at > f.claimed_at
+                        else f.claimed_at
+                    )
+                    if now - last_alive > timedelta(seconds=RELAY_V2_FETCH_START_SECONDS):
+                        self._finish_fetch(f, "failed", "source_did_not_start", now)
                 if f.finished_at is not None and now - f.finished_at > timedelta(seconds=RELAY_V2_FETCH_RETAIN_SECONDS):
                     self._fetches.pop(fid, None)
 
@@ -875,6 +932,17 @@ class RelayV2SessionStore:
                     claimed.append(f)
         return claimed
 
+    def heartbeat_fetch(self, fetch_id: str, now: Optional[datetime] = None) -> Optional[RelayV2Fetch]:
+        """Refresh liveness for a claimed transfer while the source client hashes a large file."""
+        ts = now or datetime.utcnow()
+        with self._lock:
+            f = self._fetches.get(fetch_id)
+            if f is None:
+                return None
+            if f.status == "claimed":
+                f.last_heartbeat_at = ts
+            return f
+
     def start_fetch(self, fetch_id: str, transfer_id: str) -> None:
         with self._lock:
             f = self._fetches.get(fetch_id)
@@ -954,6 +1022,26 @@ class RelayV2SessionStore:
                 "transfer_id": sess.transfer_id,
                 "ready_count": len(sess.ready_chunks),
                 "uploader_done": sess.uploader_done,
+                "acked_chunks": sorted(sess.acked_chunks),
+            }
+
+    def record_acked_chunks(
+        self,
+        transfer_id: str,
+        chunk_indices: list[int],
+    ) -> Optional[dict[str, Any]]:
+        """Record chunks confirmed downloaded & staged by the receiving client."""
+        with self._lock:
+            sess = self._sessions.get(transfer_id)
+            if sess is None:
+                return None
+            for raw in chunk_indices:
+                idx = int(raw)
+                if 0 <= idx < sess.total_chunks:
+                    sess.acked_chunks.add(idx)
+            return {
+                "transfer_id": sess.transfer_id,
+                "acked_count": len(sess.acked_chunks),
             }
 
     def get_ready_chunks(self, transfer_id: str, *, after: int = 0) -> Optional[dict[str, Any]]:
@@ -979,18 +1067,51 @@ class RelayV2SessionStore:
             self._consumer_paused.clear()
             self._fetches.clear()
             self._provider_perf.clear()
+            self._provider_endpoints.clear()
 
 
 class RelayRuntimePolicy:
-    """Global runtime concurrency & rate defaults for relay-v2 orchestration."""
+    """Global runtime concurrency & rate defaults for relay-v2 orchestration (persisted via events)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._overrides: dict[str, Any] = {}
+        self._hydrated: bool = False
 
-    def snapshot(self) -> dict[str, Any]:
+    def is_hydrated(self) -> bool:
         with self._lock:
-            ov = dict(self._overrides)
+            return self._hydrated
+
+    def mark_hydrated(self) -> None:
+        with self._lock:
+            self._hydrated = True
+
+    def hydrate_from_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Restore persisted global policy overrides loaded from the control-plane database."""
+        with self._lock:
+            self._hydrated = True
+            if self._overrides:
+                # In-process updates already happened before hydration completed; keep newer values.
+                return self._snapshot_unlocked()
+            if isinstance(payload.get("default_provider_parallelism_cap"), (int, float)):
+                self._overrides["default_provider_parallelism_cap"] = max(
+                    1, min(16, int(payload["default_provider_parallelism_cap"]))
+                )
+            if isinstance(payload.get("default_max_providers"), (int, float)):
+                self._overrides["default_max_providers"] = max(
+                    1, min(32, int(payload["default_max_providers"]))
+                )
+            if isinstance(payload.get("default_tail_mirror_ratio"), (int, float)):
+                self._overrides["default_tail_mirror_ratio"] = max(
+                    0.0, min(0.25, float(payload["default_tail_mirror_ratio"]))
+                )
+            gl = payload.get("global_rate_limit_mbps")
+            if isinstance(gl, (int, float)) and float(gl) > 0:
+                self._overrides["global_rate_limit_mbps"] = max(1.0, float(gl))
+            return self._snapshot_unlocked()
+
+    def _snapshot_unlocked(self) -> dict[str, Any]:
+        ov = self._overrides
         env_par = max(1, min(16, int(os.getenv("CP_RELAY_V2_PROVIDER_PARALLELISM", "4") or 4)))
         env_max_prov = max(1, min(32, int(os.getenv("CP_RELAY_V2_MAX_PROVIDERS", "8") or 8)))
         return {
@@ -999,6 +1120,10 @@ class RelayRuntimePolicy:
             "default_tail_mirror_ratio": float(ov.get("default_tail_mirror_ratio", 0.10)),
             "global_rate_limit_mbps": ov.get("global_rate_limit_mbps"),
         }
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return self._snapshot_unlocked()
 
     def update(
         self,
@@ -1010,6 +1135,7 @@ class RelayRuntimePolicy:
         clear_global_rate_limit: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
+            self._hydrated = True
             if default_provider_parallelism_cap is not None:
                 self._overrides["default_provider_parallelism_cap"] = max(
                     1, min(16, int(default_provider_parallelism_cap))
@@ -1026,11 +1152,43 @@ class RelayRuntimePolicy:
                 self._overrides.pop("global_rate_limit_mbps", None)
             elif global_rate_limit_mbps is not None:
                 self._overrides["global_rate_limit_mbps"] = max(1.0, float(global_rate_limit_mbps))
-        return self.snapshot()
+            return self._snapshot_unlocked()
 
     def clear(self) -> None:
         with self._lock:
             self._overrides.clear()
+            self._hydrated = False
+
+
+async def ensure_relay_policy_hydrated(session) -> dict[str, Any]:
+    """Lazily restore the last persisted global relay policy from `events` on cold start."""
+    if relay_v2_policy.is_hydrated():
+        return relay_v2_policy.snapshot()
+    try:
+        import json as _json
+        from sqlalchemy import select as _select
+        from app.core.enums import EventType as _EventType
+        from app.models.event import EventORM as _EventORM
+
+        row = (
+            await session.execute(
+                _select(_EventORM)
+                .where(
+                    _EventORM.event_type == _EventType.RELAY_POLICY_UPDATED.value,
+                    _EventORM.target == "global",
+                )
+                .order_by(_EventORM.created_at.desc(), _EventORM.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if row is not None and row.payload_json:
+            parsed = _json.loads(row.payload_json)
+            if isinstance(parsed, dict):
+                return relay_v2_policy.hydrate_from_payload(parsed)
+    except Exception:
+        pass
+    relay_v2_policy.mark_hydrated()
+    return relay_v2_policy.snapshot()
 
 
 relay_v2_store = RelayV2SessionStore()

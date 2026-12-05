@@ -21,7 +21,6 @@ pub struct ControlClient {
     node_token: String,
     http: Client,
     batch_progress_supported: AtomicBool,
-    use_legacy_relay_v2_prefix: AtomicBool,
     v1_plans_supported: AtomicBool,
 }
 
@@ -64,7 +63,6 @@ impl ControlClient {
             node_token: node_token.to_string(),
             http: builder.build()?,
             batch_progress_supported: AtomicBool::new(true),
-            use_legacy_relay_v2_prefix: AtomicBool::new(false),
             v1_plans_supported: AtomicBool::new(true),
         })
     }
@@ -82,7 +80,6 @@ impl ControlClient {
             node_token: node_token.to_string(),
             http,
             batch_progress_supported: AtomicBool::new(true),
-            use_legacy_relay_v2_prefix: AtomicBool::new(false),
             v1_plans_supported: AtomicBool::new(true),
         }
     }
@@ -91,19 +88,8 @@ impl ControlClient {
         self.v1_plans_supported.load(Ordering::Relaxed)
     }
 
-    fn prefer_legacy_relay_v2(&self) -> bool {
-        self.use_legacy_relay_v2_prefix.load(Ordering::Relaxed)
-    }
-
-    fn relay_v2_url(&self, canonical_suffix: &str, legacy_suffix: &str) -> (String, Option<String>) {
-        if self.prefer_legacy_relay_v2() {
-            (format!("{}/desktop/relay-v2{legacy_suffix}", self.api_base), None)
-        } else {
-            (
-                format!("{}/relay-v2{canonical_suffix}", self.api_base),
-                Some(format!("{}/desktop/relay-v2{legacy_suffix}", self.api_base)),
-            )
-        }
+    fn relay_v2_url(&self, canonical_suffix: &str) -> String {
+        format!("{}/relay-v2{canonical_suffix}", self.api_base)
     }
 
     fn extract_error_detail(body: &serde_json::Value) -> String {
@@ -315,8 +301,7 @@ impl ControlClient {
         Ok(())
     }
 
-    /// Claim immediately available v2 Cut-Through Relay sessions (prefers `/api/relay-v2/pending`,
-    /// falling back to `/api/desktop/relay-v2/pending` on older control planes).
+    /// Claim immediately available v2 Cut-Through Relay sessions (`GET /api/relay-v2/pending`).
     pub async fn claim_pending_relay_v2(
         &self,
         consumer_id: &str,
@@ -344,32 +329,14 @@ impl ControlClient {
             query.push(("paused", if p { "true" } else { "false" }.to_string()));
         }
 
-        let (primary, fallback) = self.relay_v2_url("/pending", "/pending");
-        let mut resp = self
+        let url = self.relay_v2_url("/pending");
+        let resp = self
             .http
-            .get(&primary)
+            .get(&url)
             .header("X-Node-Token", &self.node_token)
             .query(&query)
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                let retry = self
-                    .http
-                    .get(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .query(&query)
-                    .send()
-                    .await?;
-                if !matches!(retry.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-                    self.use_legacy_relay_v2_prefix.store(true, Ordering::Relaxed);
-                }
-                resp = retry;
-            }
-        }
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            return Ok(Vec::new());
-        }
         if !resp.status().is_success() {
             anyhow::bail!("claim_pending_relay_v2 failed: HTTP {}", resp.status());
         }
@@ -377,7 +344,7 @@ impl ControlClient {
     }
 
     /// Claim D7 client-to-client transfer jobs this source client should push
-    /// (prefers `/api/relay-v2/send-pending`, falling back to `/api/desktop/relay-v2/fetch-pending`).
+    /// (`GET /api/relay-v2/send-pending`).
     pub async fn claim_relay_v2_fetches(
         &self,
         consumer_id: &str,
@@ -385,39 +352,21 @@ impl ControlClient {
     ) -> anyhow::Result<Vec<RelayV2FetchJob>> {
         let limit_s = limit.to_string();
         let query = [("consumer_id", consumer_id), ("limit", limit_s.as_str())];
-        let (primary, fallback) = self.relay_v2_url("/send-pending", "/fetch-pending");
-        let mut resp = self
+        let url = self.relay_v2_url("/send-pending");
+        let resp = self
             .http
-            .get(&primary)
+            .get(&url)
             .header("X-Node-Token", &self.node_token)
             .query(&query)
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                let retry = self
-                    .http
-                    .get(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .query(&query)
-                    .send()
-                    .await?;
-                if !matches!(retry.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-                    self.use_legacy_relay_v2_prefix.store(true, Ordering::Relaxed);
-                }
-                resp = retry;
-            }
-        }
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            return Ok(Vec::new());
-        }
         if !resp.status().is_success() {
             anyhow::bail!("claim_relay_v2_fetches failed: HTTP {}", resp.status());
         }
         Ok(resp.json().await?)
     }
 
-    /// Open the relay session for a claimed D7 transfer (or legacy fetch); returns the push routes.
+    /// Open the relay session for a claimed D7 transfer; returns the push routes.
     #[allow(clippy::too_many_arguments)]
     pub async fn start_relay_v2_transfer(
         &self,
@@ -431,10 +380,7 @@ impl ControlClient {
         file_name: Option<&str>,
     ) -> anyhow::Result<RelayV2InitResponse> {
         let enc = utf8_percent_encode(fetch_id, NON_ALPHANUMERIC);
-        let (primary, fallback) = self.relay_v2_url(
-            &format!("/transfers/{enc}/start"),
-            &format!("/fetch/{enc}/start"),
-        );
+        let url = self.relay_v2_url(&format!("/transfers/{enc}/start"));
 
         let mut payload = serde_json::json!({
             "chunk_size": chunk_size,
@@ -454,34 +400,13 @@ impl ControlClient {
             }
         }
 
-        let mut resp = self
+        let resp = self
             .http
-            .post(&primary)
+            .post(&url)
             .header("X-Node-Token", &self.node_token)
             .json(&payload)
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                let legacy_payload = serde_json::json!({
-                    "chunk_size": chunk_size,
-                    "blake3_hash": blake3_hash,
-                    "dynamic_routing": dynamic_routing,
-                    "max_providers": max_providers.clamp(1, 8),
-                });
-                let retry = self
-                    .http
-                    .post(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .json(&legacy_payload)
-                    .send()
-                    .await?;
-                if !matches!(retry.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-                    self.use_legacy_relay_v2_prefix.store(true, Ordering::Relaxed);
-                }
-                resp = retry;
-            }
-        }
         let status = resp.status();
         if !status.is_success() {
             let body: serde_json::Value = resp.json().await.unwrap_or_default();
@@ -491,7 +416,27 @@ impl ControlClient {
         Ok(resp.json().await?)
     }
 
-    /// Legacy signature kept for existing callers/tests.
+    /// Keep a claimed D7 transfer alive while the source client hashes a large local file.
+    pub async fn heartbeat_relay_v2_transfer(&self, fetch_id: &str) -> anyhow::Result<()> {
+        let enc = utf8_percent_encode(fetch_id, NON_ALPHANUMERIC);
+        let url = self.relay_v2_url(&format!("/transfers/{enc}/heartbeat"));
+        let resp = self
+            .http
+            .post(&url)
+            .header("X-Node-Token", &self.node_token)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!(
+                "heartbeat_relay_v2_transfer({fetch_id}) failed: HTTP {}",
+                resp.status()
+            );
+        }
+        Ok(())
+    }
+
+    /// Convenience wrapper with the earlier signature for tests.
     pub async fn start_relay_v2_fetch(
         &self,
         fetch_id: &str,
@@ -518,38 +463,59 @@ impl ControlClient {
         &self,
         transfer_id: &str,
         payload: &RelayV2ChunksReadyRequest,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<u32>> {
         let enc = utf8_percent_encode(transfer_id, NON_ALPHANUMERIC);
-        let suffix = format!("/{enc}/chunks-ready");
-        let (primary, fallback) = self.relay_v2_url(&suffix, &suffix);
-        let mut resp = self
+        let url = self.relay_v2_url(&format!("/{enc}/chunks-ready"));
+        let resp = self
             .http
-            .post(&primary)
+            .post(&url)
             .header("X-Node-Token", &self.node_token)
             .timeout(Duration::from_secs(15))
             .json(payload)
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                let retry = self
-                    .http
-                    .post(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .timeout(Duration::from_secs(15))
-                    .json(payload)
-                    .send()
-                    .await?;
-                if !matches!(retry.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-                    self.use_legacy_relay_v2_prefix.store(true, Ordering::Relaxed);
-                }
-                resp = retry;
-            }
-        }
         if !resp.status().is_success() {
             let st = resp.status();
             let body = resp.text().await.unwrap_or_default();
             anyhow::bail!("post_relay_v2_chunks_ready({transfer_id}) failed: HTTP {st}: {body}");
+        }
+        let body: serde_json::Value = resp.json().await.unwrap_or_default();
+        let acked = body
+            .get("acked_chunks")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|n| n.as_u64().map(|x| x as u32))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(acked)
+    }
+
+    /// Report chunk indices already downloaded & verified by the receiver so the sender
+    /// never re-pushes already-delivered chunks if a relay drops mid-transfer.
+    pub async fn post_relay_v2_chunks_acked(
+        &self,
+        transfer_id: &str,
+        chunk_indices: &[u32],
+    ) -> anyhow::Result<()> {
+        if chunk_indices.is_empty() {
+            return Ok(());
+        }
+        let enc = utf8_percent_encode(transfer_id, NON_ALPHANUMERIC);
+        let url = self.relay_v2_url(&format!("/{enc}/chunks-acked"));
+        let resp = self
+            .http
+            .post(&url)
+            .header("X-Node-Token", &self.node_token)
+            .timeout(Duration::from_secs(10))
+            .json(&serde_json::json!({ "chunk_indices": chunk_indices }))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            let st = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            anyhow::bail!("post_relay_v2_chunks_acked({transfer_id}) failed: HTTP {st}: {body}");
         }
         Ok(())
     }
@@ -561,33 +527,16 @@ impl ControlClient {
         after: usize,
     ) -> anyhow::Result<RelayV2ChunksReadyResponse> {
         let enc = utf8_percent_encode(transfer_id, NON_ALPHANUMERIC);
-        let suffix = format!("/{enc}/chunks-ready");
-        let (primary, fallback) = self.relay_v2_url(&suffix, &suffix);
+        let url = self.relay_v2_url(&format!("/{enc}/chunks-ready"));
         let after_s = after.to_string();
-        let mut resp = self
+        let resp = self
             .http
-            .get(&primary)
+            .get(&url)
             .header("X-Node-Token", &self.node_token)
             .timeout(Duration::from_secs(15))
             .query(&[("after", after_s.as_str())])
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                let retry = self
-                    .http
-                    .get(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .timeout(Duration::from_secs(15))
-                    .query(&[("after", after_s.as_str())])
-                    .send()
-                    .await?;
-                if !matches!(retry.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-                    self.use_legacy_relay_v2_prefix.store(true, Ordering::Relaxed);
-                }
-                resp = retry;
-            }
-        }
         if !resp.status().is_success() {
             let st = resp.status();
             let body = resp.text().await.unwrap_or_default();
@@ -596,60 +545,15 @@ impl ControlClient {
         Ok(resp.json().await?)
     }
 
-    /// Legacy requester fetch call (for older control planes).
-    pub async fn request_relay_v2_fetch(
-        &self,
-        content_hash: &str,
-        source_node_id: Option<&str>,
-    ) -> anyhow::Result<RelayV2FetchStatus> {
-        let url = format!("{}/desktop/relay-v2/fetch", self.api_base);
-        let resp = self
-            .http
-            .post(&url)
-            .header("X-Node-Token", &self.node_token)
-            .json(&serde_json::json!({ "content_hash": content_hash, "source_node_id": source_node_id }))
-            .send()
-            .await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let body: serde_json::Value = resp.json().await.unwrap_or_default();
-            let detail = Self::extract_error_detail(&body);
-            anyhow::bail!(
-                "{}",
-                if detail.is_empty() {
-                    format!("fetch request failed: HTTP {status}")
-                } else {
-                    detail
-                }
-            );
-        }
-        Ok(resp.json().await?)
-    }
-
     pub async fn get_relay_v2_fetch(&self, fetch_id: &str) -> anyhow::Result<RelayV2FetchStatus> {
         let enc = utf8_percent_encode(fetch_id, NON_ALPHANUMERIC);
-        let (primary, fallback) =
-            self.relay_v2_url(&format!("/transfers/{enc}"), &format!("/fetch/{enc}"));
-        let mut resp = self
+        let url = self.relay_v2_url(&format!("/transfers/{enc}"));
+        let resp = self
             .http
-            .get(&primary)
+            .get(&url)
             .header("X-Node-Token", &self.node_token)
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                let retry = self
-                    .http
-                    .get(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .send()
-                    .await?;
-                if !matches!(retry.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-                    self.use_legacy_relay_v2_prefix.store(true, Ordering::Relaxed);
-                }
-                resp = retry;
-            }
-        }
         if !resp.status().is_success() {
             anyhow::bail!("get_relay_v2_fetch({fetch_id}) failed: HTTP {}", resp.status());
         }
@@ -659,41 +563,23 @@ impl ControlClient {
     /// Tell the control plane this source client cannot send the transfer, and why.
     pub async fn fail_relay_v2_fetch(&self, fetch_id: &str, error: &str) -> anyhow::Result<()> {
         let enc = utf8_percent_encode(fetch_id, NON_ALPHANUMERIC);
-        let (primary, fallback) = self.relay_v2_url(
-            &format!("/transfers/{enc}/fail"),
-            &format!("/fetch/{enc}/fail"),
-        );
+        let url = self.relay_v2_url(&format!("/transfers/{enc}/fail"));
         let body = serde_json::json!({ "error": error });
-        let mut resp = self
+        let resp = self
             .http
-            .post(&primary)
+            .post(&url)
             .header("X-Node-Token", &self.node_token)
             .json(&body)
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                let retry = self
-                    .http
-                    .post(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .json(&body)
-                    .send()
-                    .await?;
-                if !matches!(retry.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-                    self.use_legacy_relay_v2_prefix.store(true, Ordering::Relaxed);
-                }
-                resp = retry;
-            }
-        }
         if !resp.status().is_success() {
             anyhow::bail!("fail_relay_v2_fetch({fetch_id}) failed: HTTP {}", resp.status());
         }
         Ok(())
     }
 
-    /// Page through landings the control plane records on this device (`None` on split/newer control
-    /// planes where `/landings-audit` returns 404/405).
+    /// Page through landings the control plane records on this device (`None` on split control
+    /// planes where `/api/relay-v2/landings-audit` returns 404/405/410).
     pub async fn list_relay_v2_landings_for_audit(
         &self,
         node_id: &str,
@@ -705,27 +591,15 @@ impl ControlClient {
             ("after_id", after_id.to_string()),
             ("limit", limit.to_string()),
         ];
-        let (primary, fallback) = self.relay_v2_url("/landings-audit", "/landings-audit");
-        let mut resp = self
+        let url = self.relay_v2_url("/landings-audit");
+        let resp = self
             .http
-            .get(&primary)
+            .get(&url)
             .header("X-Node-Token", &self.node_token)
             .timeout(Duration::from_secs(30))
             .query(&query)
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                resp = self
-                    .http
-                    .get(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .timeout(Duration::from_secs(30))
-                    .query(&query)
-                    .send()
-                    .await?;
-            }
-        }
         if matches!(
             resp.status(),
             StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::GONE
@@ -744,28 +618,16 @@ impl ControlClient {
         node_id: &str,
         missing: &[RelayV2LandingMissing],
     ) -> anyhow::Result<u64> {
-        let (primary, fallback) = self.relay_v2_url("/landings-audit", "/landings-audit");
+        let url = self.relay_v2_url("/landings-audit");
         let payload = serde_json::json!({ "node_id": node_id, "missing": missing });
-        let mut resp = self
+        let resp = self
             .http
-            .post(&primary)
+            .post(&url)
             .header("X-Node-Token", &self.node_token)
             .timeout(Duration::from_secs(30))
             .json(&payload)
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                resp = self
-                    .http
-                    .post(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .timeout(Duration::from_secs(30))
-                    .json(&payload)
-                    .send()
-                    .await?;
-            }
-        }
         if matches!(
             resp.status(),
             StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::GONE
@@ -786,30 +648,14 @@ impl ControlClient {
         payload: &RelayV2CompleteRequest,
     ) -> anyhow::Result<()> {
         let enc = utf8_percent_encode(transfer_id, NON_ALPHANUMERIC);
-        let suffix = format!("/{enc}/complete");
-        let (primary, fallback) = self.relay_v2_url(&suffix, &suffix);
-        let mut resp = self
+        let url = self.relay_v2_url(&format!("/{enc}/complete"));
+        let resp = self
             .http
-            .post(&primary)
+            .post(&url)
             .header("X-Node-Token", &self.node_token)
             .json(payload)
             .send()
             .await?;
-        if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-            if let Some(legacy_url) = fallback {
-                let retry = self
-                    .http
-                    .post(&legacy_url)
-                    .header("X-Node-Token", &self.node_token)
-                    .json(payload)
-                    .send()
-                    .await?;
-                if !matches!(retry.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
-                    self.use_legacy_relay_v2_prefix.store(true, Ordering::Relaxed);
-                }
-                resp = retry;
-            }
-        }
         if !resp.status().is_success() {
             anyhow::bail!("complete_relay_v2({transfer_id}) failed: HTTP {}", resp.status());
         }
@@ -969,7 +815,7 @@ impl ControlClient {
 mod tests {
     use super::*;
     use axum::extract::Query;
-    use axum::routing::{get, post};
+    use axum::routing::get;
     use axum::{Json, Router};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
@@ -1048,7 +894,6 @@ mod tests {
             .await
             .unwrap();
         assert!(audit.unsupported);
-        assert!(!client.prefer_legacy_relay_v2());
 
         let recorded = hits.lock().unwrap().clone();
         assert!(recorded.contains(&"pending:paused=true".to_string()));
@@ -1057,30 +902,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_v2_client_falls_back_to_legacy_desktop_prefix_on_404() {
+    async fn relay_v2_client_errors_on_404_and_never_falls_back_to_desktop_prefix() {
+        let legacy_hits: Arc<Mutex<usize>> = Arc::default();
+        let legacy_pending_hits = Arc::clone(&legacy_hits);
+        let legacy_fetch_hits = Arc::clone(&legacy_hits);
+
         let app = Router::new()
             .route(
                 "/api/desktop/relay-v2/pending",
-                get(|| async { Json(serde_json::json!([])) }),
-            )
-            .route(
-                "/api/desktop/relay-v2/fetch-pending",
-                get(|| async {
-                    Json(serde_json::json!([
-                        {
-                            "fetch_id": "legacy-1",
-                            "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                            "size_bytes": 123,
-                            "file_name": "legacy.bin",
-                            "source_path": "/vol/legacy.bin",
-                            "requester_node_id": "nas-b"
-                        }
-                    ]))
+                get(move || {
+                    let h = Arc::clone(&legacy_pending_hits);
+                    async move {
+                        *h.lock().unwrap() += 1;
+                        Json(serde_json::json!([]))
+                    }
                 }),
             )
             .route(
-                "/api/desktop/relay-v2/fetch/:id/fail",
-                post(|| async { Json(serde_json::json!({"status": "failed"})) }),
+                "/api/desktop/relay-v2/fetch-pending",
+                get(move || {
+                    let h = Arc::clone(&legacy_fetch_hits);
+                    async move {
+                        *h.lock().unwrap() += 1;
+                        Json(serde_json::json!([]))
+                    }
+                }),
             );
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1090,11 +936,19 @@ mod tests {
         });
 
         let client = ControlClient::new(&format!("http://{addr}"), "tok", None, Duration::from_secs(5)).unwrap();
-        assert!(!client.prefer_legacy_relay_v2());
-        let jobs = client.claim_relay_v2_fetches("nas-a", 4).await.unwrap();
-        assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs[0].fetch_id, "legacy-1");
-        assert!(client.prefer_legacy_relay_v2());
-        client.fail_relay_v2_fetch("legacy-1", "test").await.unwrap();
+        let err_pending = client
+            .claim_pending_relay_v2_with_pause("nas-a", "w1", 4, Some(false))
+            .await
+            .unwrap_err();
+        assert!(err_pending.to_string().contains("404"), "unexpected error: {err_pending}");
+
+        let err_send = client.claim_relay_v2_fetches("nas-a", 4).await.unwrap_err();
+        assert!(err_send.to_string().contains("404"), "unexpected error: {err_send}");
+
+        assert_eq!(
+            *legacy_hits.lock().unwrap(),
+            0,
+            "client must never fall back to retired /api/desktop/relay-v2/* paths"
+        );
     }
 }

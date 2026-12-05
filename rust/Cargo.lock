@@ -505,36 +505,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fognas-sidecar"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "bytes",
- "clap",
- "fognas-consumer",
- "fognas-proto",
- "fognas-provider",
- "fognas-scheduler",
- "fognas-storage",
- "futures-util",
- "hex",
- "percent-encoding",
- "rand 0.8.8",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "subtle",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "fognas-storage"
 version = "0.1.0"
 dependencies = [
